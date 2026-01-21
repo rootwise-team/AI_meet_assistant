@@ -1,0 +1,26 @@
+version: '3.8'
+
+services:
+  # API Service
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile.api
+    ports:
+      - "8000:8000"
+    environment:
+      - API_KEY=vladuliks_key
+      - BOT_NAME=AI Assistant
+      - MAX_CONCURRENT_CONTAINERS=5
+      - DATA_RETENTION_DAYS=7
+      - JOIN_TIMEOUT=600
+      - MAX_DURATION=10800
+      - RESOLUTION=1280x720
+      - STORAGE_PATH=/storage
+    volumes:
+      - ./storage:/storage
+      - /var/run/docker.sock:/var/run/docker.sock
+    restart: unless-stopped
+
+  # Worker (built separately and used by API)
+  # This service is not running continuously - it's launched on demand by the API
