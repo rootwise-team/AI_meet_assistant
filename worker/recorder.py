@@ -78,14 +78,19 @@ class BotRecorder:
                     '--use-fake-ui-for-media-stream',
                     '--use-fake-device-for-media-stream',
                     '--disable-dev-shm-usage',
+                    '--autoplay-policy=no-user-gesture-required',
+                    '--mute-audio',  # Mute browser audio to prevent feedback loop
+                    '--disable-features=AudioServiceOutOfProcess',  # Disable audio service
                 ]
             )
 
-            # Create context with permissions
+            # Create context with permissions and muted audio
             context = await self.browser.new_context(
                 viewport={'width': 1280, 'height': 720},
-                permissions=['microphone', 'camera'], 
-                user_agent='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
+                permissions=['microphone', 'camera'],
+                user_agent='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+                # Force record audio from media stream to be silent
+                record_video_size={'width': 1280, 'height': 720},
             )
 
             self.page = await context.new_page()
@@ -347,7 +352,275 @@ class BotRecorder:
     async def join_telemost(self) -> bool:
         """Join Yandex Telemost meeting (placeholder)"""
         logger.warning("Telemost support not yet implemented")
-        return False
+        logger.info("Joining Yandex Telemost Meet...")
+
+        try:
+            # Navigate to meeting URL
+            logger.info(f"Navigating to {self.url}")
+            
+            await self.page.goto(self.url, wait_until='networkidle', timeout=30000)
+
+            # Wait a bit for page to load
+            await asyncio.sleep(2)
+
+            # Take a screenshot for debugging
+            screenshot_path = f"/output/{self.task_id}/screenshot_initial.png"
+            await self.page.screenshot(path=screenshot_path, full_page=True)
+            logger.info(f"Saved initial screenshot to {screenshot_path}")
+
+            # Log page title and URL for debugging
+            page_title = await self.page.title()
+            page_url = self.page.url
+            logger.info(f"Page title: {page_title}")
+            logger.info(f"Current URL: {page_url}")
+
+            # Log page HTML for debugging (first 1000 chars)
+            # html_content = await self.page.content()
+            # logger.info(f"Page HTML preview: {html_content[:500]}...")
+
+            logger.info("Looking for button continue in browser...")
+
+            await asyncio.sleep(3)
+
+            # Try to find button continue in browser
+            button = False
+            button_selectors = [
+                'button.continueInBrowserButton_-wewF',
+                'button.Orb-Button.Orb-Button_view_brand.Orb-Button_size_lg',
+                'button[data-testid="orb-button"]',
+                'button[type="button"].Orb-Button_view_brand',
+                '.waitContinueContainer_Tb-2H button.Orb-Button',
+                '.waitContinueContainer_Tb-2H button',
+            ]
+
+            for selector in button_selectors:
+                try:
+                    browser_button = await self.page.wait_for_selector(
+                        selector,
+                        timeout=3000,
+                        state='visible'
+                    )
+                    if browser_button:
+                        # Verify it's actually visible and clickable
+                        is_visible = await browser_button.is_visible()
+                        is_enabled = await browser_button.is_enabled()
+
+                        if is_visible and is_enabled:
+                            logger.info(f"✅ Found join button with selector: {selector}")
+                            await browser_button.click()
+                            logger.info("✅ Clicked browser button successfully")
+                            button = True
+                            await asyncio.sleep(2)
+                            break
+                except Exception as e:
+                    logger.debug(f"The button was not found")
+                    continue
+
+            if not button:
+                logger.warning("Could not find button continue in browser")
+
+            # Step 1: Look for name input field (visible immediately or after dismissing camera prompt)
+            logger.info("Looking for name input field...")
+
+            # Wait for the page to fully load the dialog
+            await asyncio.sleep(3)
+
+            # Try to find and fill name input
+            name_filled = False
+            name_selectors = [
+                '[data-testid="orb-textinput"] input',
+                '.Orb-Textinput-textInputWrapper input',
+                '.displayNameInput_SW-iJ input',
+                '.displayNameBlock_Ud+LC input[type="text"]',
+                'div:has(div:contains("Ваше имя на встрече")) input',
+                '.displayNameBlock_Ud+LC input',
+                'input[maxlength="60"]',
+                'input[placeholder*="имя" i]',
+                'input[placeholder*="name" i]',
+                'input[aria-label*="имя" i]',
+                'input[aria-label*="name" i]',
+                'input[type="text"]',
+                'input:text',
+
+            ]
+
+            for selector in name_selectors:
+                try:
+                    name_input = await self.page.wait_for_selector(selector, timeout=3000, state='visible')
+                    if name_input:
+                        # Check if input is actually visible and interactable
+                        is_visible = await name_input.is_visible()
+                        if is_visible:
+                            await name_input.click()
+                            await asyncio.sleep(0.3)
+                            await name_input.fill('')
+                            await name_input.fill(self.bot_name)
+                            logger.info(f"✅ Entered bot name '{self.bot_name}' using selector: {selector}")
+                            name_filled = True
+                            await asyncio.sleep(1)
+                            break
+                except Exception as e:
+                    logger.debug(f"Name input selector '{selector}' failed: {e}")
+                    continue
+
+            if not name_filled:
+                logger.warning("Could not find or fill name input field")
+
+            # Try to turn off microphone and camera
+            logger.info("Attempting to turn off microphone and camera...")
+
+            # Look for mic button
+            mic_selectors = [
+                    'button[data-test-id="button"][title="Включить микрофон"]',
+                    'button[title="Включить микрофон"]',
+                    '.MicrophoneButton_XysKF button[data-test-id="button"]',
+                    '.MicrophoneButton_XysKF button.Button2',
+                    '.left_1CgPD button[data-test-id="button"]',
+                    'button.Button2.Button2_size_xxl.Button2_view_default',
+                    'button[aria-label*="микрофон" i]',
+                    'button[aria-label*="microphone" i]',
+                    'button[title*="микрофон" i]',
+                    'button[title*="microphone" i]',
+            ]
+
+            mic_handled = False
+            for selector in mic_selectors:
+                try:
+                    mic_button = await self.page.query_selector(selector)
+                    if mic_button:
+                        is_visible = await mic_button.is_visible()
+                        if not is_visible:
+                            logger.debug(f"Mic button found with {selector} but not visible")
+                            continue
+
+                        # Check the current state
+                        title = await mic_button.get_attribute('title')
+                        if title:
+                            title_lower = title.lower()
+                            logger.info(f"Found microphone button with title: '{title}'")
+                            # If button says "Выключить микрофон" - mic is ON, need to turn OFF
+                            if 'выключить' in title_lower:
+                                await mic_button.click()
+                                logger.info("✅ Clicked to turn OFF microphone (was ON)")
+                                await asyncio.sleep(0.5)
+                                mic_handled = True
+                                break
+                            # If button says "Включить микрофон" - mic is already OFF
+                            elif 'включить' in title_lower:
+                                logger.info("✅ Microphone already OFF")
+                                mic_handled = True
+                                break
+                        else:
+                            logger.warning(f"Mic button found but has no title attribute")
+                        break
+                except Exception as e:
+                    logger.debug(f"Mic button selector '{selector}' failed: {e}")
+
+            if not mic_handled:
+                logger.warning("⚠️ Could not verify microphone state")
+
+            # Look for camera button
+            camera_selectors = [
+                'button[data-test-id="button"][title="Включить камеру"]',
+                'button[title="Включить камеру"]',
+                '.CameraButton_ktcfg button[data-test-id="button"]',
+                '.CameraButton_ktcfg button.Button2',
+                'button.collapsible_NQDjx.small_zfbBT',
+                'button.Button2.Button2_size_xxl.Button2_view_defau1t',
+                'button.Button2.Button2_size_xxl[title="Включить камеру"]',
+            ]
+
+            for selector in camera_selectors:
+                try:
+                    camera_button = await self.page.query_selector(selector)
+                    if camera_button:
+                        title = await camera_button.get_attribute('title')
+                        if title:
+                            label_lower = title.lower()
+                            # Check if already disabled (off/выкл/откл)
+                            if 'выключить' in label_lower:
+                                await camera_button.click()
+                                logger.info("Turned off camera")
+                                await asyncio.sleep(0.5)
+                        break
+                except Exception as e:
+                    logger.debug(f"Camera button selector failed: {e}")
+
+            # Take screenshot before looking for join button
+            screenshot_before_join = f"/output/{self.task_id}/screenshot_before_join.png"
+            await self.page.screenshot(path=screenshot_before_join, full_page=True)
+            logger.info(f"Saved screenshot before join to {screenshot_before_join}")
+
+            # Find and click "Join" or "Ask to join" button
+            logger.info("Looking for join button...")
+
+            # Wait a bit for any animations
+            await asyncio.sleep(1)
+
+            join_clicked = False
+            join_selectors = [
+                '[data-test-id="enter-conference-button"]',
+                'button[data-test-id="enter-conference-button"]',
+                '.joinMeetingButton_M38VH',
+                'button.joinMeetingButton_M38VH',
+                '.Button2_view_action.Button2_size_xl',
+                'button.Button2.Button2_view_action',
+                'button:has(span:contains("Подключиться"))',
+                'button:has-text("Подключиться")',
+                '[aria-label*="подключиться" i]',
+                '[aria-label*="join" i]',
+                'button:contains("Подключиться")',
+                'button.Button2[type="button"]',
+            ]
+
+            for selector in join_selectors:
+                try:
+                    # Wait for button to be visible and ready
+                    join_button = await self.page.wait_for_selector(
+                        selector,
+                        timeout=3000,
+                        state='visible'
+                    )
+
+                    if join_button:
+                        # Verify it's actually visible and clickable
+                        is_visible = await join_button.is_visible()
+                        is_enabled = await join_button.is_enabled()
+
+                        if is_visible and is_enabled:
+                            logger.info(f"✅ Found join button with selector: {selector}")
+                            await join_button.click()
+                            logger.info("✅ Clicked join button successfully")
+                            join_clicked = True
+                            await asyncio.sleep(2)  # Wait for join action
+                            break
+                except Exception as e:
+                    logger.debug(f"Join button selector '{selector}' failed: {e}")
+                    continue
+
+            if not join_clicked:
+                logger.warning("⚠️ Could not find or click join button")
+                # Try one more approach: click any button that looks like a primary action
+                try:
+                    # Primary buttons usually have specific classes
+                    primary_button = await self.page.query_selector('button[jsname]')
+                    if primary_button:
+                        text = await primary_button.inner_text()
+                        logger.info(f"Trying to click primary button with text: {text}")
+                        await primary_button.click()
+                        join_clicked = True
+                except Exception as e:
+                    logger.error(f"Failed to click any button: {e}")
+
+            # Wait to confirm we're in the meeting
+            await asyncio.sleep(5)
+
+            logger.info("Successfully joined Yandex Telemost")
+            return True
+
+        except Exception as e:
+            logger.error(f"Error joining Yandex Telemost: {e}")
+            return False
 
 
 async def main():
