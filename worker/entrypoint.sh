@@ -10,22 +10,12 @@ echo "Bot Name: ${BOT_NAME}"
 OUTPUT_DIR="/output/${TASK_ID}"
 mkdir -p "${OUTPUT_DIR}"
 
-# Start virtual display
-echo "Starting Xvfb..."
-Xvfb :99 -screen 0 1280x720x24 &
-XVFB_PID=$!
-sleep 2
+# Note: No longer using Xvfb and FFmpeg x11grab
+# Playwright records video directly in headless mode
 
-# Start FFmpeg recording in background
-echo "Starting FFmpeg recording..."
-ffmpeg -f x11grab -video_size 1280x720 -framerate 25 -i :99 \
-    -codec:v libx264 -preset ultrafast -crf 23 \
-    "${OUTPUT_DIR}/raw.mkv" \
-    > "${OUTPUT_DIR}/ffmpeg.log" 2>&1 &
-FFMPEG_PID=$!
-
-echo "FFmpeg started with PID: ${FFMPEG_PID}"
-sleep 2
+# Get duration from environment variable or use default (3 hours = 10800 seconds)
+DURATION=${MAX_DURATION:-10800}
+echo "Recording duration: ${DURATION} seconds"
 
 # Run the recorder script
 echo "Starting Playwright recorder..."
@@ -33,19 +23,21 @@ python /app/recorder.py \
     --url "${URL}" \
     --bot-name "${BOT_NAME}" \
     --task-id "${TASK_ID}" \
+    --duration "${DURATION}" \
     2>&1 | tee "${OUTPUT_DIR}/logs.txt"
 
 RECORDER_EXIT=$?
 echo "Recorder exited with code: ${RECORDER_EXIT}"
 
-# Stop FFmpeg gracefully
-echo "Stopping FFmpeg..."
-kill -INT ${FFMPEG_PID} 2>/dev/null || true
-wait ${FFMPEG_PID} 2>/dev/null || true
+# Find the Playwright video file (usually named with UUID like video-1.webm or just video.webm)
+PLAYWRIGHT_VIDEO=$(find "${OUTPUT_DIR}" -name "*.webm" -type f | head -n 1)
 
-# Stop Xvfb
-echo "Stopping Xvfb..."
-kill ${XVFB_PID} 2>/dev/null || true
+if [ -n "${PLAYWRIGHT_VIDEO}" ]; then
+    echo "Found Playwright video: ${PLAYWRIGHT_VIDEO}"
+    # Rename to raw.mkv for compatibility with existing pipeline
+    mv "${PLAYWRIGHT_VIDEO}" "${OUTPUT_DIR}/raw.mkv"
+    echo "Renamed to raw.mkv"
+fi
 
 # Check if recording was successful
 if [ ${RECORDER_EXIT} -eq 0 ] && [ -f "${OUTPUT_DIR}/raw.mkv" ]; then
@@ -54,6 +46,7 @@ if [ ${RECORDER_EXIT} -eq 0 ] && [ -f "${OUTPUT_DIR}/raw.mkv" ]; then
     # Convert to WebM
     echo "Converting to WebM..."
     if ffmpeg -i "${OUTPUT_DIR}/raw.mkv" \
+        -ss 00:00:30 \
         -c:v libvpx-vp9 -crf 30 -b:v 0 \
         -c:a libopus \
         "${OUTPUT_DIR}/video.webm" \
