@@ -49,10 +49,11 @@ def detect_platform(url: str) -> Optional[str]:
 class BotRecorder:
     """Main recorder class"""
 
-    def __init__(self, url: str, bot_name: str, task_id: str):
+    def __init__(self, url: str, bot_name: str, task_id: str, duration: int = 3600):
         self.url = url
         self.bot_name = bot_name
         self.task_id = task_id
+        self.duration = duration  # Recording duration in seconds
         self.platform = detect_platform(url)
         self.browser: Optional[Browser] = None
         self.page: Optional[Page] = None
@@ -70,6 +71,7 @@ class BotRecorder:
 
         async with Stealth().use_async(async_playwright()) as playwright:
             # Launch browser with specific flags
+            # NOTE: Using headless=True with Playwright video recording instead of FFmpeg x11grab
             self.browser = await playwright.chromium.launch(
                 headless=True,
                 args=[
@@ -79,17 +81,17 @@ class BotRecorder:
                     '--use-fake-device-for-media-stream',
                     '--disable-dev-shm-usage',
                     '--autoplay-policy=no-user-gesture-required',
-                    '--mute-audio',  # Mute browser audio to prevent feedback loop
-                    '--disable-features=AudioServiceOutOfProcess',  # Disable audio service
+                    # '--mute-audio',  # Mute browser audio to prevent feedback loop
+                    # '--disable-features=AudioServiceOutOfProcess',  # Disable audio service
                 ]
             )
 
-            # Create context with permissions and muted audio
+            # Create context with Playwright's built-in video recording
             context = await self.browser.new_context(
                 viewport={'width': 1280, 'height': 720},
                 permissions=['microphone', 'camera'],
                 user_agent='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-                # Force record audio from media stream to be silent
+                record_video_dir=f'/output/{self.task_id}',
                 record_video_size={'width': 1280, 'height': 720},
             )
 
@@ -119,12 +121,102 @@ class BotRecorder:
 
             logger.info("Successfully joined meeting")
 
-            # Keep recording (for now, just wait - will add monitoring later)
-            logger.info("Recording in progress...")
-            await asyncio.sleep(60)  # Record for 1 minute for testing
+            # Monitor meeting and record until it ends or timeout
+            logger.info(f"Recording in progress (max duration: {self.duration} seconds / {self.duration/60:.1f} minutes)...")
+            meeting_ended = await self.monitor_meeting(self.duration)
 
-            logger.info("Recording completed")
+            if meeting_ended:
+                logger.info("Meeting ended, stopping recording...")
+            else:
+                logger.info("Maximum duration reached, stopping recording...")
+
+            logger.info("Recording completed, saving video...")
+
+            # Close page to finalize video recording
+            await self.page.close()
+
+            # Close context to save the video file
+            await context.close()
+
+            logger.info("Video saved successfully")
             return True
+
+    async def monitor_meeting(self, max_duration: int) -> bool:
+        """
+        Monitor the meeting and detect when it ends.
+
+        Args:
+            max_duration: Maximum duration to monitor in seconds
+
+        Returns:
+            True if meeting ended naturally, False if timeout reached
+        """
+        logger.info("Starting meeting monitor...")
+
+        # Selectors that indicate meeting has ended (platform-specific)
+        end_indicators = {
+            MeetingPlatform.GOOGLE_MEET: [
+                'text="You left the meeting"',
+                'text="Your meeting code has expired"',
+                'text="This call has ended"',
+                '[data-call-ended="true"]',
+            ],
+            MeetingPlatform.TELEMOST: [
+                'text="Встреча завершена"',
+                'text="Звонок завершён"',
+                'text="Вы покинули встречу"',
+                'text="Яндекс Телемост — видеовстречи по ссылке"',
+                '.content.dSyw0',
+                '.mainTitle.Y5D3g',
+                '[data-test-id="create-call-button"]',
+                '.Button2.Button2_view_default.CreateCallButton_OEiow',
+            ],
+            MeetingPlatform.ZOOM: [
+                'text="This meeting has been ended by host"',
+                'text="The host has ended the meeting"',
+                '.meeting-ended',
+            ]
+        }
+
+        platform_selectors = end_indicators.get(self.platform, [])
+
+        # Check every 5 seconds
+        check_interval = 5
+        elapsed = 0
+
+        while elapsed < max_duration:
+            # Check if any end indicator is visible
+            for selector in platform_selectors:
+                try:
+                    element = await self.page.query_selector(selector)
+                    if element:
+                        is_visible = await element.is_visible()
+                        if is_visible:
+                            logger.info(f"Meeting end detected: found selector '{selector}'")
+                            return True
+                except Exception as e:
+                    # Selector might not be valid, continue checking others
+                    pass
+
+            # Also check if we got disconnected (page closed/navigated)
+            try:
+                if self.page.is_closed():
+                    logger.info("Page was closed, meeting likely ended")
+                    return True
+            except Exception:
+                pass
+
+            # Wait before next check
+            await asyncio.sleep(check_interval)
+            elapsed += check_interval
+
+            # Log progress every minute
+            if elapsed % 60 == 0:
+                logger.info(f"Recording: {elapsed}s elapsed, {max_duration - elapsed}s remaining")
+
+        # Timeout reached
+        logger.info(f"Maximum duration of {max_duration}s reached")
+        return False
 
     async def join_google_meet(self) -> bool:
         """
@@ -629,13 +721,15 @@ async def main():
     parser.add_argument('--url', required=True, help='Meeting URL')
     parser.add_argument('--bot-name', required=True, help='Name of the bot')
     parser.add_argument('--task-id', required=True, help='Task identifier')
+    parser.add_argument('--duration', type=int, default=3600, help='Recording duration in seconds (default: 3600 = 1 hour)')
 
     args = parser.parse_args()
 
     recorder = BotRecorder(
         url=args.url,
         bot_name=args.bot_name,
-        task_id=args.task_id
+        task_id=args.task_id,
+        duration=args.duration
     )
 
     success = await recorder.start()
