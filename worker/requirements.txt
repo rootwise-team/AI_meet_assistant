@@ -1,2 +1,2 @@
-playwright==1.40.0
-playwright-stealth
+selenium==4.15.2
+webdriver-manager==4.0.1

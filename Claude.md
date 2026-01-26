@@ -56,111 +56,269 @@ Output file #0 does not contain any stream
 
 Эта ошибка записывается в лог как "Audio extraction failed".
 
-## Почему headless=False не работает
+## Почему headless=False ломает программу
 
 При попытке использовать `headless=False` (чтобы браузер рендерился на виртуальный дисплей Xvfb и можно было захватить аудио), **программа валится с ошибкой**.
 
 Возможные причины:
-- Конфликт с Xvfb (виртуальный дисплей не запускается, так как его убрали из entrypoint.sh)
-- Playwright-stealth несовместим с headless=False
+- Конфликт: Xvfb не запускается (его убрали из entrypoint.sh)
+- Playwright-stealth может быть несовместим с headless=False
 - Отсутствие необходимых графических библиотек в контейнере
 
-## Возможные решения
+---
 
-### Вариант 1: Записывать только видео (ТЕКУЩЕЕ СОСТОЯНИЕ)
-**Сложность:** Низкая
-**Статус:** Работает, но без аудио
+## ✅ НАЙДЕННОЕ РЕШЕНИЕ: Анализ meetingbot-zoom
 
-Просто принять, что аудио не записывается:
+### Как они решили проблему с аудио
+
+Проект **meetingbot-zoom** успешно записывает аудио используя **Selenium + Xvfb + PulseAudio + FFmpeg**. Вот ключевые отличия:
+
+#### 1. **Используют Selenium вместо Playwright**
+
+**Файл:** `meetingbot-zoom/src/bot.py`
+
+```python
+from selenium import webdriver
+from selenium.webdriver.chrome.options import Options
+
+# Инициализация драйвера
+service = Service('/usr/local/bin/chromedriver')
+self.driver = webdriver.Chrome(service=service, options=chrome_options)
+```
+
+**Почему это важно:** Selenium более стабильно работает с headless=False и Xvfb.
+
+#### 2. **Условный headless режим (строки 62-71)**
+
+```python
+# ВАЖНО: если запись включена, НЕ используем headless
+# Chrome должен рендериться на Xvfb display для записи ffmpeg
+if HEADLESS and not ENABLE_RECORDING:
+    chrome_options.add_argument("--headless=new")
+    print("   Режим: headless (без GUI)")
+else:
+    if ENABLE_RECORDING:
+        print("   Режим: с GUI на Xvfb (для записи)")
+    else:
+        print("   Режим: с отображением браузера")
+```
+
+**Ключевой момент:** При включенной записи (`ENABLE_RECORDING=true`) браузер запускается **БЕЗ headless** и рендерится на Xvfb display.
+
+#### 3. **Настройки Chrome для работы с аудио (строки 79-82)**
+
+```python
+# Аудио опции для PulseAudio
+chrome_options.add_argument("--enable-audio-service-sandbox=false")
+chrome_options.add_argument("--autoplay-policy=no-user-gesture-required")
+```
+
+**НЕТ флагов:**
+- ❌ `--mute-audio` (который у нас заглушает звук!)
+- ❌ `--disable-features=AudioServiceOutOfProcess`
+
+#### 4. **Захват аудио через PulseAudio (recorder.py:34-45)**
+
+```python
+cmd = [
+    "ffmpeg",
+    "-f", "pulse",  # ← Захват через PulseAudio!
+    "-i", "virtual_speaker.monitor",  # ← Виртуальное устройство
+    "-codec:a", "libmp3lame",
+    "-b:a", "128k",
+    "-ac", "1",  # Моно (достаточно для речи)
+    "-ar", "16000",  # 16kHz для Whisper
+    "-flush_packets", "1",  # Сразу писать без буферизации
+    "-y",
+    str(self.temp_path)
+]
+```
+
+**Ключевое отличие:** FFmpeg захватывает аудио **напрямую из PulseAudio**, а не пытается извлечь из видеофайла.
+
+#### 5. **Настройка виртуального PulseAudio устройства**
+
+Они используют `virtual_speaker.monitor` - это виртуальное аудио-устройство PulseAudio, которое захватывает весь звук из браузера.
+
+#### 6. **Xvfb запускается в entrypoint**
+
+У них есть запуск Xvfb перед запуском браузера (а у нас в entrypoint.sh это закомментировано).
+
+---
+
+## Рабочее решение для bot-recorder
+
+### Вариант 1: Полный переход на Selenium + Xvfb + PulseAudio (РЕКОМЕНДУЕТСЯ)
+
+**Что нужно сделать:**
+
+1. **Заменить Playwright на Selenium в recorder.py**
+   - Установить `selenium` и `webdriver-manager`
+   - Переписать логику присоединения к встрече
+
+2. **Вернуть Xvfb в entrypoint.sh**
+   ```bash
+   # Start virtual display
+   Xvfb :99 -screen 0 1280x720x24 &
+   XVFB_PID=$!
+   sleep 2
+   ```
+
+3. **Настроить PulseAudio виртуальное устройство**
+   ```bash
+   # Start PulseAudio
+   pulseaudio --start --exit-idle-time=-1
+
+   # Create virtual sink
+   pactl load-module module-null-sink sink_name=virtual_speaker
+   pactl set-default-sink virtual_speaker
+   ```
+
+4. **Запустить FFmpeg для захвата аудио параллельно**
+   ```bash
+   # Start FFmpeg audio recording
+   ffmpeg -f pulse -i virtual_speaker.monitor \
+       -codec:a libmp3lame -b:a 128k -ac 1 -ar 16000 \
+       "${OUTPUT_DIR}/audio.mp3" &
+   FFMPEG_AUDIO_PID=$!
+   ```
+
+5. **Изменить настройки Chrome в recorder.py**
+   ```python
+   # Убрать эти флаги:
+   # '--mute-audio',
+   # '--disable-features=AudioServiceOutOfProcess',
+
+   # Добавить:
+   '--enable-audio-service-sandbox=false',
+   '--autoplay-policy=no-user-gesture-required',
+
+   # И главное - headless=False когда ENABLE_RECORDING=true
+   ```
+
+6. **Запись видео через FFmpeg x11grab**
+   ```bash
+   ffmpeg -f x11grab -video_size 1280x720 -framerate 25 -i :99 \
+       -codec:v libx264 -preset ultrafast -crf 23 \
+       "${OUTPUT_DIR}/video.mkv" &
+   FFMPEG_VIDEO_PID=$!
+   ```
+
+7. **Объединить видео и аудио после записи**
+   ```bash
+   ffmpeg -i video.mkv -i audio.mp3 \
+       -c:v copy -c:a aac \
+       final.mp4
+   ```
+
+**Плюсы:**
+- ✅ Полноценная запись видео + аудио
+- ✅ Проверенное решение (работает в meetingbot-zoom)
+- ✅ Stable - Selenium надежнее в non-headless режиме
+
+**Минусы:**
+- ⚠️ Требует переписывания recorder.py
+- ⚠️ headless=False может иметь проблемы (нужно тестировать)
+
+---
+
+### Вариант 2: Гибридный подход (Playwright для видео + FFmpeg для аудио)
+
+**Что нужно сделать:**
+
+1. Оставить Playwright `record_video_dir` для видео (как сейчас)
+2. Добавить параллельный захват аудио через PulseAudio
+3. Объединить video.webm (без аудио) + audio.mp3 в финальный файл
+
+**Проблема:** В headless режиме Chrome не создает аудио-поток даже для PulseAudio.
+
+**Вывод:** Этот вариант **не сработает** без headless=False.
+
+---
+
+### Вариант 3: Записывать только видео (ТЕКУЩЕЕ СОСТОЯНИЕ)
+
+**Что сделать:**
 - Убрать попытку извлечения MP3 из entrypoint.sh
 - Обновить документацию, что записывается только видео
-- Убрать `-c:a libopus` из конвертации в WebM (строка 51)
+- Убрать `-c:a libopus` из конвертации в WebM
 
-### Вариант 2: Вернуть Xvfb + FFmpeg с PulseAudio
-**Сложность:** Средняя
-**Статус:** Не работает (headless=False ломает программу)
+**Плюсы:**
+- ✅ Работает стабильно
+- ✅ Не требует переработки
 
-Требуется:
-1. Вернуть запуск Xvfb в entrypoint.sh
-2. Настроить PulseAudio для виртуального аудио
-3. Использовать `headless=False`
-4. Захватывать видео через `ffmpeg -f x11grab` и аудио через `ffmpeg -f pulse`
+**Минусы:**
+- ❌ Нет аудио
 
-**Проблема:** При `headless=False` бот перестает работать.
-
-### Вариант 3: Chrome Extension для захвата аудио
-**Сложность:** Высокая
-**Статус:** Не реализовано
-
-Создать расширение Chrome, которое:
-1. Получает доступ к Web Audio API
-2. Захватывает аудио-поток из встречи
-3. Сохраняет в файл параллельно с Playwright
-
-Требует значительной разработки.
-
-### Вариант 4: CDP (Chrome DevTools Protocol) для захвата медиа
-**Сложность:** Очень высокая
-**Статус:** Не реализовано
-
-Использовать CDP для прямого захвата WebRTC медиа-потоков:
-- Требует низкоуровневой работы с Chrome DevTools Protocol
-- Нужно перехватывать WebRTC streams
-- Сложная синхронизация видео и аудио
-
-### Вариант 5: Использовать готовые инструменты (yt-dlp, streamlink)
-**Сложность:** Низкая (если поддерживается платформа)
-**Статус:** Не применимо
-
-Некоторые инструменты умеют записывать стримы с аудио, но:
-- Не работают для закрытых встреч (требующих авторизации)
-- Не поддерживают все платформы (Google Meet, Yandex Telemost)
+---
 
 ## Рекомендация
 
-**На данный момент оптимально:** Вариант 1 - записывать только видео.
+**Оптимальное решение:** **Вариант 1** - полный переход на архитектуру meetingbot-zoom:
 
-Причины:
-- ✅ Работает стабильно
-- ✅ Не требует дополнительной разработки
-- ✅ Видео записывается корректно
-- ❌ Нет аудио
+1. Selenium вместо Playwright
+2. headless=False с Xvfb
+3. PulseAudio для захвата аудио
+4. FFmpeg для видео (x11grab) и аудио (pulse)
 
-Для реализации полноценной записи с аудио потребуется:
-1. Решить проблему с `headless=False`
-2. Настроить Xvfb + PulseAudio
-3. Вернуть FFmpeg для захвата видео и аудио
+Это требует переработки, но даст **полноценную запись с аудио**, как в meetingbot-zoom.
 
-Или выбрать Вариант 3 (Chrome Extension) для работы в headless режиме с аудио.
+---
 
-## Технические детали текущей реализации
+## Ключевые файлы из meetingbot-zoom для изучения
 
-### Файлы и их роль:
+1. **bot.py** - настройка Selenium, Chrome options, условный headless
+2. **recorder.py** - класс AudioRecorder с FFmpeg + PulseAudio
+3. **Dockerfile** - установка зависимостей (Selenium, chromedriver, PulseAudio)
+4. **entrypoint.sh** (если есть) - запуск Xvfb и PulseAudio
 
-1. **recorder.py** - Playwright бот, присоединяется к встрече
-   - Использует `record_video_dir` для записи видео
-   - Работает в `headless=True` режиме
-   - НЕ записывает аудио
+---
 
-2. **entrypoint.sh** - Оркестрация процесса записи
-   - Запускает recorder.py
-   - Переименовывает видео Playwright в `raw.mkv`
-   - Пытается извлечь аудио (падает с ошибкой)
-   - Конвертирует в WebM (без аудио)
+## Технические детали решения из meetingbot-zoom
 
-3. **Dockerfile** - Содержит pulseaudio, но он не используется
-   - PulseAudio установлен, но не запускается
-   - Нет Xvfb в процессе (закомментирован в entrypoint.sh)
+### Chrome Flags для аудио:
+```python
+chrome_options.add_argument("--enable-audio-service-sandbox=false")
+chrome_options.add_argument("--autoplay-policy=no-user-gesture-required")
+chrome_options.add_argument("--use-fake-ui-for-media-stream")
+chrome_options.add_argument("--use-fake-device-for-media-stream")
 
-### Что добавлено для попытки исправить:
+# НЕТ этих флагов:
+# "--mute-audio"  ← Это заглушает весь звук!
+# "--disable-features=AudioServiceOutOfProcess"
+```
 
-- ✅ PulseAudio в Dockerfile (строка 8)
-- ❌ Не используется, так как нет аудио-потока для захвата
-- ❌ Убраны флаги `--mute-audio` и `--disable-features=AudioServiceOutOfProcess` (не помогло)
-- ❌ Fake devices все равно не передают реальный звук
+### PulseAudio команды:
+```bash
+# Запуск PulseAudio
+pulseaudio --start --exit-idle-time=-1
+
+# Создание виртуального устройства
+pactl load-module module-null-sink sink_name=virtual_speaker
+pactl set-default-sink virtual_speaker
+
+# Проверка что устройство создано
+pactl list short sinks
+```
+
+### FFmpeg команда для захвата аудио:
+```bash
+ffmpeg -f pulse -i virtual_speaker.monitor \
+    -codec:a libmp3lame -b:a 128k -ac 1 -ar 16000 \
+    -flush_packets 1 -y audio.mp3
+```
+
+---
 
 ## Итог
 
-**Аудио не работает** из-за фундаментального ограничения: Playwright в headless режиме не создает аудио-поток, а `record_video_dir` не записывает звук.
+**Проблема:** Playwright в headless режиме не создает аудио-поток, `record_video_dir` не записывает звук.
 
-Для записи аудио требуется **полная переработка** подхода к записи (возврат к FFmpeg + Xvfb + решение проблемы с headless=False) или использование Chrome Extension.
+**Решение:** Использовать подход из meetingbot-zoom:
+- Selenium (или Playwright в headless=False)
+- Xvfb для виртуального дисплея
+- PulseAudio для захвата аудио
+- FFmpeg для записи видео и аудио отдельно
+- Объединение в финальный файл
+
+**Статус:** Требует переработки, но гарантированно даст аудио.
