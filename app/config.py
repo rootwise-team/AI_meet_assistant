@@ -23,6 +23,8 @@ RESOLUTION = os.getenv("RESOLUTION", "1280x720")
 STORAGE_PATH = Path(os.getenv("STORAGE_PATH", "./storage"))
 STORAGE_PATH.mkdir(exist_ok=True, parents=True)
 
+DEEPGRAM_KEY = os.getenv("DEEPGRAM_KEY", "1123")
+
 # Docker Configuration
 DOCKER_IMAGE_NAME = "bot-recorder-worker"
 DOCKER_MEMORY_LIMIT = "1g"

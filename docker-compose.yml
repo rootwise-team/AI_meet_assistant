@@ -17,6 +17,7 @@ services:
       - MAX_DURATION=10800
       - RESOLUTION=1280x720
       - STORAGE_PATH=/storage
+      - DEEPGRAM_KEY=4d96cf837dda763d20662c79829ecb6ab68b5a3f
     volumes:
       - ./storage:/storage
       - /var/run/docker.sock:/var/run/docker.sock

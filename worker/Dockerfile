@@ -45,6 +45,7 @@ RUN chmod +x entrypoint.sh
 # Set environment variables
 ENV DISPLAY=:99
 ENV PYTHONUNBUFFERED=1
+ENV DEEPGRAM_KEY="4d96cf837dda763d20662c79829ecb6ab68b5a3f"
 
 # Set entrypoint
 ENTRYPOINT ["/app/entrypoint.sh"]

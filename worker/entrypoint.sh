@@ -45,8 +45,8 @@ cleanup() {
     pulseaudio --kill 2>/dev/null || true
 }
 
-# Set up trap for cleanup
-trap cleanup EXIT INT TERM
+# Set up trap for cleanup (only INT and TERM, not EXIT to avoid killing recorder.py)
+trap cleanup INT TERM
 
 # 1. Start Xvfb virtual display
 echo "Starting Xvfb..."
@@ -72,7 +72,7 @@ pactl list short sinks | tee "${OUTPUT_DIR}/audio_devices.log"
 
 # 3. Run the Selenium recorder first (so browser starts rendering)
 echo "Starting Selenium recorder..."
-python /app/recorder.py \
+python -u /app/recorder.py \
     --url "${URL}" \
     --bot-name "${BOT_NAME}" \
     --task-id "${TASK_ID}" \
@@ -123,28 +123,27 @@ echo "FFmpeg audio capture started with PID ${FFMPEG_AUDIO_PID}"
 
 # 6. Monitor the recorder process and stop everything when it ends
 echo "Monitoring recorder process..."
-RECORDER_EXIT=0
-if wait ${RECORDER_PID}; then
-    RECORDER_EXIT=$?
-    echo "Recorder exited normally with code: ${RECORDER_EXIT}"
-else
-    RECORDER_EXIT=$?
-    echo "Recorder exited with code: ${RECORDER_EXIT}"
-fi
+set +e
+wait ${RECORDER_PID}
+RECORDER_EXIT=$?
+set -e
+echo "Recorder exited with code: ${RECORDER_EXIT}"
 
-# 7. Give FFmpeg time to finish writing last frames
+# 7. Stop FFmpeg processes manually
+cleanup
+
+# 8. Give FFmpeg time to finish writing last frames
 echo "Waiting for FFmpeg to finish writing..."
-sleep 5
+sleep 3
 
-# Cleanup will be triggered automatically by trap
-
-# Check if recording was successful
-if [ ${RECORDER_EXIT} -eq 0 ] && [ -f "${OUTPUT_DIR}/video.mkv" ]; then
+# 9. Check if recording was successful
+# Accept exit code 0 (normal) if video file exists
+if [ ${RECORDER_EXIT} -eq 0 ] && [ -f "${OUTPUT_DIR}/video.mkv" ] && [ -s "${OUTPUT_DIR}/video.mkv" ]; then
     echo "Processing recorded files..."
-    
+
     # Check if files are valid and not empty
     if [ -s "${OUTPUT_DIR}/audio.mp3" ] && [ -s "${OUTPUT_DIR}/video.mkv" ]; then
-        # 8. Merge audio and video
+        # 10. Merge audio and video
         echo "Merging audio and video..."
         ffmpeg -i "${OUTPUT_DIR}/video.mkv" -i "${OUTPUT_DIR}/audio.mp3" \
             -c:v copy -c:a aac -y \
@@ -153,12 +152,39 @@ if [ ${RECORDER_EXIT} -eq 0 ] && [ -f "${OUTPUT_DIR}/video.mkv" ]; then
 
         if [ -f "${OUTPUT_DIR}/final.mp4" ]; then
             echo "Merge successful"
-            
+
             # Get recording duration
             DURATION_SEC=$(ffprobe -v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 "${OUTPUT_DIR}/final.mp4" 2>/dev/null | cut -d. -f1 || echo "0")
             echo "Actual recording duration: ${DURATION_SEC} seconds"
-            
-            # Also create WebM version if recording is not too long
+
+            # 11. Transcribe audio if DEEPGRAM_KEY is set
+            if [ -n "${DEEPGRAM_KEY}" ] && [ -s "${OUTPUT_DIR}/audio.mp3" ]; then
+                echo "=== Starting transcription ==="
+                echo "DEEPGRAM_KEY: ${DEEPGRAM_KEY:0:10}... (length: ${#DEEPGRAM_KEY})"
+                echo "Audio file size: $(stat -f%z "${OUTPUT_DIR}/audio.mp3" 2>/dev/null || stat -c%s "${OUTPUT_DIR}/audio.mp3" 2>/dev/null)"
+
+                python -u /app/transcription.py \
+                    --api-key "${DEEPGRAM_KEY}" \
+                    --audio "${OUTPUT_DIR}/audio.mp3" \
+                    --output "${OUTPUT_DIR}" \
+                    >> "${OUTPUT_DIR}/transcription.log" 2>&1
+
+                TRANSCRIPTION_EXIT=$?
+                echo "Transcription exited with code: ${TRANSCRIPTION_EXIT}"
+
+                if [ -f "${OUTPUT_DIR}/transcription.txt" ]; then
+                    echo "Transcription completed successfully"
+                    echo "Transcription file size: $(stat -f%z "${OUTPUT_DIR}/transcription.txt" 2>/dev/null || stat -c%s "${OUTPUT_DIR}/transcription.txt" 2>/dev/null)"
+                else
+                    echo "Transcription failed (check transcription.log)"
+                fi
+            else
+                echo "Skipping transcription (DEEPGRAM_KEY not set or no audio)"
+                echo "DEEPGRAM_KEY set: $([ -n "${DEEPGRAM_KEY}" ] && echo 'yes' || echo 'no')"
+                echo "Audio file exists and not empty: $([ -s "${OUTPUT_DIR}/audio.mp3" ] && echo 'yes' || echo 'no')"
+            fi
+
+            # 12. Create WebM version if recording is not too long
             if [ ${DURATION_SEC} -lt 7200 ]; then  # Less than 2 hours
                 echo "Creating WebM version..."
                 ffmpeg -i "${OUTPUT_DIR}/final.mp4" \

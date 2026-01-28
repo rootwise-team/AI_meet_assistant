@@ -191,3 +191,14 @@ curl -X POST http://localhost:8000/record \
 4. ⏳ Настроить запись через FFmpeg
 5. ⏳ Интегрировать API с Docker
 6. ⏳ Добавить обработку ошибок и таймауты
+
+
+
+docker run --rm \
+  -v c:\work\bot_api\storage:/output \
+  -e TASK_ID=test-transcription \
+  -e URL="https://telemost.yandex.ru/..." \
+  -e BOT_NAME="Bot" \
+  -e DEEPGRAM_API_KEY="your-api-key-here" \
+  -e MAX_DURATION=300 \
+  bot-recorder-worker
