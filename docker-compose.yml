@@ -17,6 +17,7 @@ services:
       - MAX_DURATION=10800
       - RESOLUTION=1280x720
       - STORAGE_PATH=/storage
+      - 
     volumes:
       - ./storage:/storage
       - /var/run/docker.sock:/var/run/docker.sock

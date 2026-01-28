@@ -7,6 +7,8 @@ from typing import Dict
 import uuid
 from datetime import datetime
 import logging
+import docker
+from docker.errors import DockerException
 
 from app import config
 from app.models import (
@@ -15,6 +17,13 @@ from app.models import (
 )
 
 logger = logging.getLogger(__name__)
+
+# Initialize Docker client
+try:
+    docker_client = docker.from_env()
+except DockerException as e:
+    logger.error(f"Failed to initialize Docker client: {e}")
+    docker_client = None
 
 router = APIRouter()
 
@@ -122,11 +131,51 @@ async def start_recording(request: RecordRequest):
 
     logger.info(f"Created task {task_id} for {platform} meeting")
 
-    # TODO: Launch Docker container in next implementation phase
+    # Launch Docker container
+    if docker_client:
+        try:
+            environment = {
+                "TASK_ID": task_id,
+                "URL": request.url,
+                "BOT_NAME": bot_name,
+                "MAX_DURATION": str(config.MAX_DURATION),
+            }
+
+            # Add Deepgram API key if configured
+            if config.DEEPGRAM_KEY and config.DEEPGRAM_KEY != "1123":
+                environment["DEEPGRAM_KEY"] = config.DEEPGRAM_KEY
+
+            container = docker_client.containers.run(
+                config.DOCKER_IMAGE_NAME,
+                detach=True,
+                remove=True,
+                name=f"bot-recorder-{task_id}",
+                environment=environment,
+                volumes={
+                    str(config.STORAGE_PATH.absolute()): {"bind": "/output", "mode": "rw"}
+                },
+                mem_limit=config.DOCKER_MEMORY_LIMIT,
+                cpu_quota=int(config.DOCKER_CPU_LIMIT * 100000),
+            )
+
+            tasks[task_id]["container_id"] = container.id
+            tasks[task_id]["status"] = TaskStatus.RECORDING
+            logger.info(f"Started container {container.id} for task {task_id}")
+
+        except DockerException as e:
+            logger.error(f"Failed to start container for task {task_id}: {e}")
+            tasks[task_id]["status"] = TaskStatus.FAILED
+            tasks[task_id]["error"] = f"Failed to start recording: {str(e)}"
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail=f"Failed to start recording: {str(e)}"
+            )
+    else:
+        logger.warning("Docker client not available - task created but not started")
 
     return RecordResponse(
         task_id=task_id,
-        status=TaskStatus.STARTING
+        status=tasks[task_id]["status"]
     )
 
 
@@ -266,7 +315,14 @@ async def stop_recording(task_id: str):
 
     task = tasks[task_id]
 
-    # TODO: Stop Docker container in next implementation phase
+    # Stop Docker container if running
+    if docker_client and "container_id" in task:
+        try:
+            container = docker_client.containers.get(task["container_id"])
+            container.stop(timeout=10)
+            logger.info(f"Stopped container {task['container_id']} for task {task_id}")
+        except DockerException as e:
+            logger.error(f"Failed to stop container for task {task_id}: {e}")
 
     # Mark task as failed
     task["status"] = TaskStatus.FAILED

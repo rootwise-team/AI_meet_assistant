@@ -46,5 +46,6 @@ RUN chmod +x entrypoint.sh
 ENV DISPLAY=:99
 ENV PYTHONUNBUFFERED=1
 
+
 # Set entrypoint
 ENTRYPOINT ["/app/entrypoint.sh"]
