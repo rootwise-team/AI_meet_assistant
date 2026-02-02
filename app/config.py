@@ -25,6 +25,9 @@ STORAGE_PATH.mkdir(exist_ok=True, parents=True)
 
 DEEPGRAM_KEY = os.getenv("DEEPGRAM_KEY", "1123")
 
+# Together AI Configuration
+TOGETHER_API_KEY = os.getenv("TOGETHER_API_KEY", "")
+
 # Docker Configuration
 DOCKER_IMAGE_NAME = "bot-recorder-worker"
 DOCKER_MEMORY_LIMIT = "1g"

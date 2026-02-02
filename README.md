@@ -15,7 +15,7 @@ bot_api/
 ├── worker/                # Worker контейнер
 │   ├── Dockerfile         # Образ для записи
 │   ├── entrypoint.sh      # Скрипт запуска
-│   ├── recorder.py        # Playwright бот
+│   ├── recorder.py        # Selenium бот
 │   └── requirements.txt   # Зависимости worker
 ├── storage/               # Записи (создается автоматически)
 ├── requirements.txt       # Зависимости API
