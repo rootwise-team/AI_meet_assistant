@@ -37,15 +37,17 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 # Copy application files
 COPY recorder.py .
+COPY transcription.py .
+COPY together_ai.py .
 COPY entrypoint.sh .
 
-# Make entrypoint executable
-RUN chmod +x entrypoint.sh
+# Fix Windows line endings and make executable
+RUN sed -i 's/\r$//' entrypoint.sh && chmod +x entrypoint.sh
 
 # Set environment variables
 ENV DISPLAY=:99
 ENV PYTHONUNBUFFERED=1
-
+# DEEPGRAM_KEY is passed at runtime via docker run -e
 
 # Set entrypoint
 ENTRYPOINT ["/app/entrypoint.sh"]
