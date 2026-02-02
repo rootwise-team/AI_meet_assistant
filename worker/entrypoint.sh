@@ -17,7 +17,7 @@ echo "Recording duration: ${DURATION} seconds"
 # Cleanup function
 cleanup() {
     echo "=== Cleaning up processes ==="
-    
+
     # Stop FFmpeg processes gracefully
     if [ -n "${FFMPEG_AUDIO_PID}" ] && kill -0 ${FFMPEG_AUDIO_PID} 2>/dev/null; then
         echo "Stopping FFmpeg audio (PID: ${FFMPEG_AUDIO_PID})..."
@@ -25,21 +25,21 @@ cleanup() {
         kill -TERM ${FFMPEG_AUDIO_PID} 2>/dev/null && sleep 1
         kill -KILL ${FFMPEG_AUDIO_PID} 2>/dev/null 2>/dev/null || true
     fi
-    
+
     if [ -n "${FFMPEG_VIDEO_PID}" ] && kill -0 ${FFMPEG_VIDEO_PID} 2>/dev/null; then
         echo "Stopping FFmpeg video (PID: ${FFMPEG_VIDEO_PID})..."
         kill -INT ${FFMPEG_VIDEO_PID} 2>/dev/null && sleep 2
         kill -TERM ${FFMPEG_VIDEO_PID} 2>/dev/null && sleep 1
         kill -KILL ${FFMPEG_VIDEO_PID} 2>/dev/null 2>/dev/null || true
     fi
-    
+
     # Stop Xvfb
     if [ -n "${XVFB_PID}" ] && kill -0 ${XVFB_PID} 2>/dev/null; then
         echo "Stopping Xvfb (PID: ${XVFB_PID})..."
         kill -TERM ${XVFB_PID} 2>/dev/null && sleep 1
         kill -KILL ${XVFB_PID} 2>/dev/null 2>/dev/null || true
     fi
-    
+
     # Stop PulseAudio
     echo "Stopping PulseAudio..."
     pulseaudio --kill 2>/dev/null || true
@@ -175,6 +175,27 @@ if [ ${RECORDER_EXIT} -eq 0 ] && [ -f "${OUTPUT_DIR}/video.mkv" ] && [ -s "${OUT
                 if [ -f "${OUTPUT_DIR}/transcription.txt" ]; then
                     echo "Transcription completed successfully"
                     echo "Transcription file size: $(stat -f%z "${OUTPUT_DIR}/transcription.txt" 2>/dev/null || stat -c%s "${OUTPUT_DIR}/transcription.txt" 2>/dev/null)"
+
+                    # 11.1 Generate summary if TOGETHER_API_KEY is set
+                    if [ -n "${TOGETHER_API_KEY}" ]; then
+                        echo "=== Starting summary generation ==="
+                        python -u /app/together_ai.py \
+                            --api-key "${TOGETHER_API_KEY}" \
+                            --transcription "${OUTPUT_DIR}/transcription.txt" \
+                            --output "${OUTPUT_DIR}" \
+                            >> "${OUTPUT_DIR}/summary.log" 2>&1
+
+                        SUMMARY_EXIT=$?
+                        echo "Summary generation exited with code: ${SUMMARY_EXIT}"
+
+                        if [ -f "${OUTPUT_DIR}/summary.txt" ]; then
+                            echo "Summary generated successfully"
+                        else
+                            echo "Summary generation failed (check summary.log)"
+                        fi
+                    else
+                        echo "Skipping summary generation (TOGETHER_API_KEY not set)"
+                    fi
                 else
                     echo "Transcription failed (check transcription.log)"
                 fi
