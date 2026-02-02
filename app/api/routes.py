@@ -13,8 +13,11 @@ from docker.errors import DockerException
 from app import config
 from app.models import (
     RecordRequest, RecordResponse, StatusResponse,
-    TaskStatus, ErrorResponse
+    TaskStatus, ErrorResponse, SummaryRequest, SummaryResponse,
+    AskRequest, AskResponse, ActionItemsRequest, ActionItemsResponse,
+    SentimentRequest, SentimentResponse
 )
+from app.together_ai import get_together_client
 
 logger = logging.getLogger(__name__)
 
@@ -58,7 +61,8 @@ def validate_meeting_url(url: str) -> str:
 
     # Yandex Telemost patterns
     telemost_patterns = [
-        r'https?://telemost\.yandex\.ru/j/\d+'
+        r'https?://telemost\.yandex\.ru/j/\d+',
+        r'https?://telemost\.360\.yandex\.ru/j/\d+'
     ]
 
     for pattern in google_meet_patterns:
@@ -331,3 +335,285 @@ async def stop_recording(task_id: str):
     logger.info(f"Task {task_id} stopped by user")
 
     return {"message": f"Task {task_id} stopped"}
+
+
+@router.post("/summary", response_model=SummaryResponse, tags=["AI"])
+async def generate_summary(request: SummaryRequest):
+    """
+    Generate AI summary from transcription using Together AI
+    
+    Args:
+        request: Summary request with task_id, model, and language
+    
+    Returns:
+        Generated summary text
+    
+    Raises:
+        HTTPException: If transcription missing or Together AI unavailable
+    """
+    # Check if Together AI is available
+    together_client = get_together_client()
+    if not together_client.is_available():
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Together AI service is not available. Please configure TOGETHER_API_KEY."
+        )
+    
+    # Read transcription file
+    transcription_path = config.STORAGE_PATH / request.task_id / "transcription.txt"
+    if not transcription_path.exists():
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Transcription file not found. The recording may not have been transcribed yet."
+        )
+    
+    try:
+        transcription_text = transcription_path.read_text(encoding='utf-8')
+        
+        if not transcription_text.strip():
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Transcription file is empty"
+            )
+        
+        logger.info(f"Generating summary for task {request.task_id}...")
+        
+        # Generate summary using Together AI
+        summary = together_client.generate_summary(
+            transcription_text=transcription_text,
+            model=request.model,
+            language=request.language
+        )
+        
+        if summary is None:
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="Failed to generate summary"
+            )
+        
+        return SummaryResponse(
+            task_id=request.task_id,
+            summary=summary,
+            model=request.model
+        )
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error generating summary: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Error generating summary: {str(e)}"
+        )
+
+
+@router.post("/ask", response_model=AskResponse, tags=["AI"])
+async def ask_question(request: AskRequest):
+    """
+    Ask a question about transcription using Together AI
+    
+    Args:
+        request: Ask request with task_id, question, model, and language
+    
+    Returns:
+        AI-generated answer
+    
+    Raises:
+        HTTPException: If transcription missing or Together AI unavailable
+    """
+    # Check if Together AI is available
+    together_client = get_together_client()
+    if not together_client.is_available():
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Together AI service is not available. Please configure TOGETHER_API_KEY."
+        )
+    
+    # Read transcription file
+    transcription_path = config.STORAGE_PATH / request.task_id / "transcription.txt"
+    if not transcription_path.exists():
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Transcription file not found. The recording may not have been transcribed yet."
+        )
+    
+    try:
+        transcription_text = transcription_path.read_text(encoding='utf-8')
+        
+        if not transcription_text.strip():
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Transcription file is empty"
+            )
+        
+        logger.info(f"Answering question for task {request.task_id}: {request.question[:50]}...")
+        
+        # Generate answer using Together AI
+        answer = together_client.ask_question(
+            transcription_text=transcription_text,
+            question=request.question,
+            model=request.model,
+            language=request.language
+        )
+        
+        if answer is None:
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="Failed to generate answer"
+            )
+        
+        return AskResponse(
+            task_id=request.task_id,
+            question=request.question,
+            answer=answer,
+            model=request.model
+        )
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error answering question: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Error answering question: {str(e)}"
+        )
+
+
+@router.post("/action-items", response_model=ActionItemsResponse, tags=["AI"])
+async def extract_action_items(request: ActionItemsRequest):
+    """
+    Extract action items from transcription using Together AI
+    
+    Args:
+        request: ActionItems request with task_id, model, and language
+    
+    Returns:
+        Extracted action items
+    
+    Raises:
+        HTTPException: If transcription missing or Together AI unavailable
+    """
+    # Check if Together AI is available
+    together_client = get_together_client()
+    if not together_client.is_available():
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Together AI service is not available. Please configure TOGETHER_API_KEY."
+        )
+    
+    # Read transcription file
+    transcription_path = config.STORAGE_PATH / request.task_id / "transcription.txt"
+    if not transcription_path.exists():
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Transcription file not found. The recording may not have been transcribed yet."
+        )
+    
+    try:
+        transcription_text = transcription_path.read_text(encoding='utf-8')
+        
+        if not transcription_text.strip():
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Transcription file is empty"
+            )
+        
+        logger.info(f"Extracting action items for task {request.task_id}...")
+        
+        # Extract action items using Together AI
+        action_items = together_client.extract_action_items(
+            transcription_text=transcription_text,
+            model=request.model,
+            language=request.language
+        )
+        
+        if action_items is None:
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="Failed to extract action items"
+            )
+        
+        return ActionItemsResponse(
+            task_id=request.task_id,
+            action_items=action_items,
+            model=request.model
+        )
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error extracting action items: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Error extracting action items: {str(e)}"
+        )
+
+
+@router.post("/sentiment", response_model=SentimentResponse, tags=["AI"])
+async def analyze_sentiment(request: SentimentRequest):
+    """
+    Analyze sentiment of transcription using Together AI
+    
+    Args:
+        request: Sentiment request with task_id, model, and language
+    
+    Returns:
+        Sentiment analysis
+    
+    Raises:
+        HTTPException: If transcription missing or Together AI unavailable
+    """
+    # Check if Together AI is available
+    together_client = get_together_client()
+    if not together_client.is_available():
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Together AI service is not available. Please configure TOGETHER_API_KEY."
+        )
+    
+    # Read transcription file
+    transcription_path = config.STORAGE_PATH / request.task_id / "transcription.txt"
+    if not transcription_path.exists():
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Transcription file not found. The recording may not have been transcribed yet."
+        )
+    
+    try:
+        transcription_text = transcription_path.read_text(encoding='utf-8')
+        
+        if not transcription_text.strip():
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Transcription file is empty"
+            )
+        
+        logger.info(f"Analyzing sentiment for task {request.task_id}...")
+        
+        # Analyze sentiment using Together AI
+        sentiment = together_client.analyze_sentiment(
+            transcription_text=transcription_text,
+            model=request.model,
+            language=request.language
+        )
+        
+        if sentiment is None:
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="Failed to analyze sentiment"
+            )
+        
+        return SentimentResponse(
+            task_id=request.task_id,
+            sentiment=sentiment,
+            model=request.model
+        )
+        
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error analyzing sentiment: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Error analyzing sentiment: {str(e)}"
+        )

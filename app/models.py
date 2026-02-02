@@ -86,3 +86,135 @@ class ErrorResponse(BaseModel):
                 "detail": "Invalid API key"
             }
         }
+
+
+class SummaryRequest(BaseModel):
+    """Request to generate AI summary from transcription"""
+    task_id: str = Field(..., description="Task ID with transcription data")
+    model: str = Field("meta-llama/Llama-3.3-70B-Instruct-Turbo", description="Together AI model to use")
+    language: str = Field("ru", description="Language for summary (ru, en, etc.)")
+
+    class Config:
+        json_schema_extra = {
+            "example": {
+                "task_id": "550e8400-e29b-41d4-a716-446655440000",
+                "model": "meta-llama/Llama-3.3-70B-Instruct-Turbo",
+                "language": "ru"
+            }
+        }
+
+
+class SummaryResponse(BaseModel):
+    """Response with AI-generated summary"""
+    task_id: str = Field(..., description="Task ID")
+    summary: str = Field(..., description="Generated summary text")
+    model: str = Field(..., description="Model used for generation")
+
+    class Config:
+        json_schema_extra = {
+            "example": {
+                "task_id": "550e8400-e29b-41d4-a716-446655440000",
+                "summary": "Main topics discussed: budget planning, project timeline...",
+                "model": "meta-llama/Llama-3.1-8B-Instruct-Turbo"
+            }
+        }
+
+
+class AskRequest(BaseModel):
+    """Request to ask a question about transcription"""
+    task_id: str = Field(..., description="Task ID with transcription data")
+    question: str = Field(..., description="Question to ask about the content")
+    model: str = Field("meta-llama/Llama-3.3-70B-Instruct-Turbo", description="Together AI model to use")
+    language: str = Field("ru", description="Language for response (ru, en, etc.)")
+
+    class Config:
+        json_schema_extra = {
+            "example": {
+                "task_id": "550e8400-e29b-41d4-a716-446655440000",
+                "question": "What were the main decisions made?",
+                "model": "meta-llama/Llama-3.3-70B-Instruct-Turbo",
+                "language": "ru"
+            }
+        }
+
+
+class AskResponse(BaseModel):
+    """Response with AI-generated answer"""
+    task_id: str = Field(..., description="Task ID")
+    question: str = Field(..., description="Original question")
+    answer: str = Field(..., description="Generated answer")
+    model: str = Field(..., description="Model used for generation")
+
+    class Config:
+        json_schema_extra = {
+            "example": {
+                "task_id": "550e8400-e29b-41d4-a716-446655440000",
+                "question": "What were the main decisions made?",
+                "answer": "The team decided to proceed with the new feature...",
+                "model": "meta-llama/Llama-3.1-8B-Instruct-Turbo"
+            }
+        }
+
+
+class ActionItemsRequest(BaseModel):
+    """Request to extract action items from transcription"""
+    task_id: str = Field(..., description="Task ID with transcription data")
+    model: str = Field("meta-llama/Llama-3.3-70B-Instruct-Turbo", description="Together AI model to use")
+    language: str = Field("ru", description="Language for response (ru, en, etc.)")
+
+    class Config:
+        json_schema_extra = {
+            "example": {
+                "task_id": "550e8400-e29b-41d4-a716-446655440000",
+                "model": "meta-llama/Llama-3.3-70B-Instruct-Turbo",
+                "language": "ru"
+            }
+        }
+
+
+class ActionItemsResponse(BaseModel):
+    """Response with extracted action items"""
+    task_id: str = Field(..., description="Task ID")
+    action_items: str = Field(..., description="Extracted action items")
+    model: str = Field(..., description="Model used for generation")
+
+    class Config:
+        json_schema_extra = {
+            "example": {
+                "task_id": "550e8400-e29b-41d4-a716-446655440000",
+                "action_items": "1. Ivan to prepare report by Friday...",
+                "model": "meta-llama/Llama-3.3-70B-Instruct-Turbo"
+            }
+        }
+
+
+class SentimentRequest(BaseModel):
+    """Request to analyze sentiment of transcription"""
+    task_id: str = Field(..., description="Task ID with transcription data")
+    model: str = Field("meta-llama/Llama-3.3-70B-Instruct-Turbo", description="Together AI model to use")
+    language: str = Field("ru", description="Language for response (ru, en, etc.)")
+
+    class Config:
+        json_schema_extra = {
+            "example": {
+                "task_id": "550e8400-e29b-41d4-a716-446655440000",
+                "model": "meta-llama/Llama-3.3-70B-Instruct-Turbo",
+                "language": "ru"
+            }
+        }
+
+
+class SentimentResponse(BaseModel):
+    """Response with sentiment analysis"""
+    task_id: str = Field(..., description="Task ID")
+    sentiment: str = Field(..., description="Sentiment analysis")
+    model: str = Field(..., description="Model used for generation")
+
+    class Config:
+        json_schema_extra = {
+            "example": {
+                "task_id": "550e8400-e29b-41d4-a716-446655440000",
+                "sentiment": "Overall tone: positive...",
+                "model": "meta-llama/Llama-3.3-70B-Instruct-Turbo"
+            }
+        }

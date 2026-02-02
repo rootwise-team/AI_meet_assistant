@@ -1,18 +1,19 @@
 import os
 import json
 import logging
-from deepgram import DeepgramClient, PrerecordedOptions, FileSource
+from deepgram import DeepgramClient
 
 logger = logging.getLogger(__name__)
 
-def transcribe_audio(api_key: str, audio_path: str, output_dir: str) -> bool:
+def transcribe_audio(api_key: str, audio_path: str, output_dir: str, language: str = None) -> bool:
     """
-    Transcribe audio file using Deepgram API.
+    Transcribe audio file using Deepgram API (SDK v5.x).
 
     Args:
         api_key: Deepgram API key
         audio_path: Path to audio file (mp3)
         output_dir: Directory to save transcription results
+        language: Language code (e.g. "ru", "en") or None for auto-detect
 
     Returns:
         True if successful, False otherwise
@@ -24,75 +25,56 @@ def transcribe_audio(api_key: str, audio_path: str, output_dir: str) -> bool:
     os.makedirs(output_dir, exist_ok=True)
 
     try:
-        # Initialize Deepgram client
-        deepgram = DeepgramClient(api_key)
+        # Initialize Deepgram client with API key
+        client = DeepgramClient(api_key=api_key)
 
         # Read audio file
+        logger.info(f"Starting transcription of {audio_path}...")
         with open(audio_path, 'rb') as audio:
-            buffer_data = audio.read()
+            audio_data = audio.read()
 
-        payload: FileSource = {
-            "buffer": buffer_data,
+        # Transcribe using SDK v5.x API
+        transcribe_options = {
+            "model": "nova-2",
+            "smart_format": True,
+            "diarize": True,
         }
+        if language:
+            transcribe_options["language"] = language
+        else:
+            transcribe_options["detect_language"] = True
 
-        options = PrerecordedOptions(
-            punctuate=True,
-            language="ru",
-            model="nova-2",
-            detect_language=True,
-            smart_format=True,
-            diarize=True,
+        response = client.listen.v1.media.transcribe_file(
+            request=audio_data,
+            **transcribe_options
         )
 
-        logger.info(f"Starting transcription of {audio_path}...")
-        response = deepgram.listen.rest.v("1").transcribe_file(payload, options)
-        response_dict = response.to_dict()
+        # Extract transcript
+        transcript = response.results.channels[0].alternatives[0].transcript
 
-        # Save full API response
-        full_response_path = os.path.join(output_dir, "deepgram_response.json")
-        with open(full_response_path, 'w', encoding='utf-8') as f:
-            json.dump(response_dict, f, ensure_ascii=False, indent=2)
-        logger.info(f"Saved full response to {full_response_path}")
+        # Save plain text transcription
+        txt_path = os.path.join(output_dir, "transcription.txt")
+        with open(txt_path, 'w', encoding='utf-8') as f:
+            f.write(transcript)
+        logger.info(f"Saved transcription to {txt_path}")
 
-        # Extract transcription text
-        if 'results' in response_dict and 'channels' in response_dict['results']:
-            channels = response_dict['results']['channels']
-
-            full_text = ""
-            for channel in channels:
-                for alternative in channel.get('alternatives', []):
-                    full_text += alternative.get('transcript', '') + " "
-
-            full_text = full_text.strip()
-
-            # Save plain text transcription
-            txt_path = os.path.join(output_dir, "transcription.txt")
-            with open(txt_path, 'w', encoding='utf-8') as f:
-                f.write(full_text)
-            logger.info(f"Saved transcription to {txt_path}")
-
-            # Save structured JSON
-            structured_data = {
+        # Save full response as JSON
+        json_path = os.path.join(output_dir, "transcription.json")
+        with open(json_path, 'w', encoding='utf-8') as f:
+            json.dump({
                 "audio_file": audio_path,
-                "transcription": full_text,
-                "confidence": channels[0].get('alternatives', [{}])[0].get('confidence', 0) if channels else 0,
-                "word_count": len(full_text.split()),
-                "metadata": response_dict.get('metadata', {})
-            }
+                "transcription": transcript,
+                "word_count": len(transcript.split()),
+            }, f, ensure_ascii=False, indent=2)
+        logger.info(f"Saved JSON to {json_path}")
 
-            json_path = os.path.join(output_dir, "transcription.json")
-            with open(json_path, 'w', encoding='utf-8') as f:
-                json.dump(structured_data, f, ensure_ascii=False, indent=2)
-            logger.info(f"Saved structured data to {json_path}")
-
-            logger.info(f"Transcription completed: {len(full_text.split())} words")
-            return True
-        else:
-            logger.error("No transcription results in response")
-            return False
+        logger.info(f"Transcription completed: {len(transcript.split())} words")
+        return True
 
     except Exception as e:
         logger.error(f"Transcription error: {str(e)}")
+        import traceback
+        logger.error(f"Traceback: {traceback.format_exc()}")
         return False
 
 
