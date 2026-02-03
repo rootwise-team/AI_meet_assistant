@@ -1,7 +1,7 @@
 """Pydantic models for API requests and responses"""
 from datetime import datetime
 from enum import Enum
-from typing import Optional
+from typing import Optional, List, Literal
 from pydantic import BaseModel, Field, HttpUrl
 
 
@@ -18,12 +18,14 @@ class RecordRequest(BaseModel):
     """Request to start recording a meeting"""
     url: str = Field(..., description="Meeting URL (Google Meet, Zoom, or Yandex Telemost)")
     bot_name: Optional[str] = Field(None, description="Name of the bot in the meeting")
+    title: Optional[str] = Field(None, description="Meeting title (optional)")
 
     class Config:
         json_schema_extra = {
             "example": {
                 "url": "https://meet.google.com/xxx-xxxx-xxx",
-                "bot_name": "AI Assistant"
+                "bot_name": "AI Assistant",
+                "title": "Weekly Team Sync"
             }
         }
 
@@ -216,5 +218,67 @@ class SentimentResponse(BaseModel):
                 "task_id": "550e8400-e29b-41d4-a716-446655440000",
                 "sentiment": "Overall tone: positive...",
                 "model": "meta-llama/Llama-3.3-70B-Instruct-Turbo"
+            }
+        }
+
+
+class ProtocolMetadata(BaseModel):
+    """Protocol metadata for UI"""
+    id: str = Field(..., description="Task/Protocol ID")
+    title: str = Field(..., description="Meeting title")
+    date: str = Field(..., description="Recording date")
+    duration: str = Field("Unknown", description="Duration in format like '45 min'")
+    participants: List[str] = Field(default_factory=list, description="List of participants")
+    summary: Optional[str] = Field(None, description="AI-generated summary")
+    sentiment: Literal["positive", "neutral", "negative", "mixed"] = Field("neutral", description="Meeting sentiment")
+    topics: List[str] = Field(default_factory=list, description="List of topics discussed")
+    status: str = Field(..., description="Current status")
+    has_video: bool = Field(False, description="Whether video file exists")
+    has_audio: bool = Field(False, description="Whether audio file exists")
+    has_transcription: bool = Field(False, description="Whether transcription exists")
+
+    class Config:
+        json_schema_extra = {
+            "example": {
+                "id": "550e8400-e29b-41d4-a716-446655440000",
+                "title": "Weekly Product Sync",
+                "date": "14 Oct 2023",
+                "duration": "45 min",
+                "participants": ["Alex", "Maria", "Dmitry"],
+                "summary": "Discussed new UI kit...",
+                "sentiment": "positive",
+                "topics": ["UI Kit", "Design"],
+                "status": "completed",
+                "has_video": True,
+                "has_audio": True,
+                "has_transcription": True
+            }
+        }
+
+
+class ProtocolListResponse(BaseModel):
+    """Response with list of protocols"""
+    protocols: List[ProtocolMetadata] = Field(..., description="List of protocols")
+    total: int = Field(..., description="Total number of protocols")
+
+    class Config:
+        json_schema_extra = {
+            "example": {
+                "protocols": [],
+                "total": 0
+            }
+        }
+
+
+class TranscriptionResponse(BaseModel):
+    """Response with transcription text"""
+    task_id: str = Field(..., description="Task ID")
+    text: str = Field(..., description="Transcription text")
+
+    class Config:
+        json_schema_extra = {
+            "example": {
+                "task_id": "550e8400-e29b-41d4-a716-446655440000",
+                "text": "Hello everyone, let's start the meeting..."
             }
         }

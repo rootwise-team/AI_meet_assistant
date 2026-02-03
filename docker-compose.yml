@@ -1,6 +1,21 @@
 version: '3.8'
 
 services:
+  # UI Service (Frontend)
+  ui:
+    build:
+      context: ./ui
+      dockerfile: Dockerfile
+      args:
+        # API URL as seen from browser (use your server IP/domain in production)
+        - VITE_API_URL=${API_URL:-http://localhost:8000}
+        - VITE_API_KEY=${API_KEY:-vladuliks_key}
+    ports:
+      - "3000:80"
+    depends_on:
+      - api
+    restart: unless-stopped
+
   # API Service
   api:
     build:
@@ -9,7 +24,7 @@ services:
     ports:
       - "8000:8000"
     environment:
-      - API_KEY=vladuliks_key
+      - API_KEY=${API_KEY:-vladuliks_key}
       - BOT_NAME=AI Assistant
       - MAX_CONCURRENT_CONTAINERS=5
       - DATA_RETENTION_DAYS=7
@@ -17,11 +32,19 @@ services:
       - MAX_DURATION=10800
       - RESOLUTION=1280x720
       - STORAGE_PATH=/storage
-      - DEEPGRAM_KEY=${DEEPGRAM_KEY}
+      # Use named volume for consistent storage between API and workers
+      - HOST_STORAGE_PATH=bot-recorder-storage
+      - DEEPGRAM_KEY=${DEEPGRAM_API_KEY}
+      - TOGETHER_API_KEY=${TOGETHER_API_KEY}
     volumes:
-      - ./storage:/storage
+      - bot-storage:/storage
       - /var/run/docker.sock:/var/run/docker.sock
     restart: unless-stopped
 
   # Worker (built separately and used by API)
   # This service is not running continuously - it's launched on demand by the API
+
+volumes:
+  bot-storage:
+    external: true
+    name: bot-recorder-storage

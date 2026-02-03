@@ -8,10 +8,16 @@ RUN apt-get update && apt-get install -y \
     curl \
     unzip \
     pulseaudio \
+    pulseaudio-utils \
+    alsa-utils \
+    libasound2-plugins \
     wget \
     gnupg \
     unzip \
     && rm -rf /var/lib/apt/lists/*
+
+# Configure ALSA to use PulseAudio (required for Chrome audio)
+RUN echo "pcm.!default {\n    type pulse\n}\nctl.!default {\n    type pulse\n}" > /etc/asound.conf
 
 # Install Google Chrome
 RUN wget -q -O - https://dl-ssl.google.com/linux/linux_signing_key.pub | gpg --dearmor -o /usr/share/keyrings/google-chrome.gpg \

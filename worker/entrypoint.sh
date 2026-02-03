@@ -81,23 +81,34 @@ python -u /app/recorder.py \
 RECORDER_PID=$!
 echo "Recorder started with PID ${RECORDER_PID}"
 
-# Give browser time to start and join the meeting
+# Give browser time to start
 echo "Waiting for browser to initialize..."
-sleep 10
+sleep 5
 
-# 4. Start FFmpeg video recording (wait for browser window)
-echo "Starting FFmpeg video capture..."
-# Wait for window to appear
-for i in {1..30}; do
-    if xwininfo -root -tree | grep -q "Chrome"; then
-        echo "Browser window detected, starting video capture..."
+# 4. Wait for bot to join meeting (signal file created by recorder.py)
+echo "Waiting for bot to join meeting..."
+JOINED_SIGNAL="${OUTPUT_DIR}/joined"
+for i in {1..60}; do
+    if [ -f "${JOINED_SIGNAL}" ]; then
+        echo "Bot joined meeting! Starting recording..."
+        break
+    fi
+    # Also check if recorder already failed
+    if ! kill -0 ${RECORDER_PID} 2>/dev/null; then
+        echo "Recorder process ended before joining"
         break
     fi
     sleep 1
-    if [ $i -eq 30 ]; then
-        echo "Warning: Browser window not detected after 30 seconds"
+    if [ $i -eq 60 ]; then
+        echo "Warning: Bot did not join after 60 seconds, starting recording anyway"
     fi
 done
+
+# Small delay after join to ensure meeting is fully loaded
+sleep 3
+
+# 5. Start FFmpeg video recording
+echo "Starting FFmpeg video capture..."
 
 ffmpeg -f x11grab -video_size 1280x720 -framerate 25 -i :99.0 \
     -codec:v libx264 -preset ultrafast -crf 23 -y \

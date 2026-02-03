@@ -7,6 +7,7 @@ from typing import Dict
 import uuid
 from datetime import datetime
 import logging
+import shutil
 import docker
 from docker.errors import DockerException
 
@@ -15,8 +16,10 @@ from app.models import (
     RecordRequest, RecordResponse, StatusResponse,
     TaskStatus, ErrorResponse, SummaryRequest, SummaryResponse,
     AskRequest, AskResponse, ActionItemsRequest, ActionItemsResponse,
-    SentimentRequest, SentimentResponse
+    SentimentRequest, SentimentResponse, ProtocolMetadata, ProtocolListResponse,
+    TranscriptionResponse
 )
+import json
 from app.together_ai import get_together_client
 
 logger = logging.getLogger(__name__)
@@ -32,6 +35,63 @@ router = APIRouter()
 
 # In-memory task storage (will be replaced with proper storage later)
 tasks: Dict[str, dict] = {}
+
+
+def save_protocol_metadata(task_id: str, data: dict) -> None:
+    """Save protocol metadata to JSON file"""
+    metadata_path = config.STORAGE_PATH / task_id / "metadata.json"
+    metadata_path.parent.mkdir(parents=True, exist_ok=True)
+    with open(metadata_path, 'w', encoding='utf-8') as f:
+        json.dump(data, f, ensure_ascii=False, indent=2, default=str)
+
+
+def load_protocol_metadata(task_id: str) -> dict | None:
+    """Load protocol metadata from JSON file"""
+    metadata_path = config.STORAGE_PATH / task_id / "metadata.json"
+    if metadata_path.exists():
+        with open(metadata_path, 'r', encoding='utf-8') as f:
+            return json.load(f)
+    return None
+
+
+def generate_metadata_from_files(task_id: str, task_dir: Path) -> dict:
+    """Generate metadata from existing files"""
+    done_file = task_dir / "done"
+    completion_time = datetime.now()
+    if done_file.exists():
+        try:
+            completion_time = datetime.fromtimestamp(done_file.stat().st_mtime)
+        except Exception:
+            pass
+
+    has_video = (task_dir / "video.webm").exists() or (task_dir / "final.mp4").exists()
+    has_audio = (task_dir / "audio.mp3").exists()
+    has_transcription = (task_dir / "transcription.txt").exists()
+
+    summary = None
+    summary_path = task_dir / "summary.txt"
+    if summary_path.exists():
+        try:
+            summary = summary_path.read_text(encoding='utf-8')
+        except Exception:
+            pass
+
+    topics = []
+
+    return {
+        "id": task_id,
+        "title": f"Meeting {task_id[:8]}",
+        "date": completion_time.strftime("%d %b %Y"),
+        "duration": "Unknown",
+        "participants": [],
+        "summary": summary,
+        "sentiment": "neutral",
+        "topics": topics,
+        "status": "completed",
+        "has_video": has_video,
+        "has_audio": has_audio,
+        "has_transcription": has_transcription
+    }
 
 
 def validate_meeting_url(url: str) -> str:
@@ -101,11 +161,22 @@ async def start_recording(request: RecordRequest):
     platform = validate_meeting_url(request.url)
     logger.info(f"Validated URL for platform: {platform}")
 
-    # Check concurrent recording limit
-    active_count = len([
-        task for task in tasks.values()
-        if task.get("status") in [TaskStatus.STARTING, TaskStatus.RECORDING]
-    ])
+    # Check concurrent recording limit by counting actual running containers
+    active_count = 0
+    if docker_client:
+        try:
+            running_containers = docker_client.containers.list(
+                filters={"name": "bot-recorder-", "status": "running"}
+            )
+            active_count = len(running_containers)
+            logger.info(f"Active bot containers: {active_count}")
+        except DockerException as e:
+            logger.warning(f"Could not check running containers: {e}")
+            # Fallback to in-memory count
+            active_count = len([
+                task for task in tasks.values()
+                if task.get("status") in [TaskStatus.STARTING, TaskStatus.RECORDING]
+            ])
 
     if active_count >= config.MAX_CONCURRENT_CONTAINERS:
         raise HTTPException(
@@ -123,6 +194,7 @@ async def start_recording(request: RecordRequest):
 
     # Store task information
     bot_name = request.bot_name or config.BOT_NAME
+    meeting_title = request.title or f"Meeting {task_id[:8]}"
     tasks[task_id] = {
         "task_id": task_id,
         "url": request.url,
@@ -132,6 +204,27 @@ async def start_recording(request: RecordRequest):
         "started_at": datetime.utcnow(),
         "error": None
     }
+
+    # Save initial metadata for UI
+    initial_metadata = {
+        "id": task_id,
+        "title": meeting_title,
+        "date": datetime.now().strftime("%d %b %Y"),
+        "duration": "Recording...",
+        "participants": [],
+        "summary": None,
+        "sentiment": "neutral",
+        "topics": [],
+        "status": "starting",
+        "has_video": False,
+        "has_audio": False,
+        "has_transcription": False,
+        "url": request.url,
+        "bot_name": bot_name,
+        "platform": platform,
+        "started_at": datetime.utcnow().isoformat()
+    }
+    save_protocol_metadata(task_id, initial_metadata)
 
     logger.info(f"Created task {task_id} for {platform} meeting")
 
@@ -149,6 +242,10 @@ async def start_recording(request: RecordRequest):
             if config.DEEPGRAM_KEY and config.DEEPGRAM_KEY != "1123":
                 environment["DEEPGRAM_KEY"] = config.DEEPGRAM_KEY
 
+            # Add Together AI API key if configured
+            if config.TOGETHER_API_KEY:
+                environment["TOGETHER_API_KEY"] = config.TOGETHER_API_KEY
+
             container = docker_client.containers.run(
                 config.DOCKER_IMAGE_NAME,
                 detach=True,
@@ -156,7 +253,7 @@ async def start_recording(request: RecordRequest):
                 name=f"bot-recorder-{task_id}",
                 environment=environment,
                 volumes={
-                    str(config.STORAGE_PATH.absolute()): {"bind": "/output", "mode": "rw"}
+                    config.HOST_STORAGE_PATH: {"bind": "/output", "mode": "rw"}
                 },
                 mem_limit=config.DOCKER_MEMORY_LIMIT,
                 cpu_quota=int(config.DOCKER_CPU_LIMIT * 100000),
@@ -241,13 +338,14 @@ async def download_video(task_id: str):
     Raises:
         HTTPException: If task not found or video not ready
     """
-    if task_id not in tasks:
+    task_dir = config.STORAGE_PATH / task_id
+    if not task_dir.exists():
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Task {task_id} not found"
         )
 
-    video_path = config.STORAGE_PATH / task_id / "video.webm"
+    video_path = task_dir / "video.webm"
 
     if not video_path.exists():
         raise HTTPException(
@@ -276,13 +374,14 @@ async def download_audio(task_id: str):
     Raises:
         HTTPException: If task not found or audio not ready
     """
-    if task_id not in tasks:
+    task_dir = config.STORAGE_PATH / task_id
+    if not task_dir.exists():
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Task {task_id} not found"
         )
 
-    audio_path = config.STORAGE_PATH / task_id / "audio.mp3"
+    audio_path = task_dir / "audio.mp3"
 
     if not audio_path.exists():
         raise HTTPException(
@@ -335,6 +434,183 @@ async def stop_recording(task_id: str):
     logger.info(f"Task {task_id} stopped by user")
 
     return {"message": f"Task {task_id} stopped"}
+
+
+@router.get("/protocols", response_model=ProtocolListResponse, tags=["Protocols"])
+async def list_protocols():
+    """
+    List all recorded protocols with metadata
+
+    Scans storage directory for recordings and returns their metadata.
+    Shows completed recordings (with 'done' marker) and recordings with video/audio files.
+    """
+    protocols = []
+
+    if config.STORAGE_PATH.exists():
+        for task_dir in config.STORAGE_PATH.iterdir():
+            if task_dir.is_dir():
+                task_id = task_dir.name
+
+                done_marker = task_dir / "done"
+                failed_marker = task_dir / "failed"
+                has_video = (task_dir / "video.webm").exists() or (task_dir / "video.mkv").exists() or (task_dir / "final.mp4").exists()
+                has_audio = (task_dir / "audio.mp3").exists()
+
+                # Skip if no done marker AND no media files (only metadata.json)
+                if not done_marker.exists() and not has_video and not has_audio:
+                    continue
+
+                metadata = load_protocol_metadata(task_id)
+
+                if metadata is None:
+                    metadata = generate_metadata_from_files(task_id, task_dir)
+                    try:
+                        save_protocol_metadata(task_id, metadata)
+                    except PermissionError:
+                        # Directory may be owned by Docker/root, skip saving
+                        pass
+
+                # Update status based on markers
+                if done_marker.exists():
+                    metadata["status"] = "completed"
+                elif failed_marker.exists():
+                    metadata["status"] = "failed"
+                elif has_video or has_audio:
+                    metadata["status"] = "processing"  # Has media but not processed yet
+
+                # Update has_video/has_audio flags
+                metadata["has_video"] = has_video
+                metadata["has_audio"] = has_audio
+                metadata["has_transcription"] = (task_dir / "transcription.txt").exists()
+
+                # Update summary from file if exists and not in metadata
+                summary_path = task_dir / "summary.txt"
+                if summary_path.exists() and not metadata.get("summary"):
+                    try:
+                        metadata["summary"] = summary_path.read_text(encoding='utf-8')
+                    except Exception:
+                        pass
+
+                protocols.append(ProtocolMetadata(**metadata))
+
+    protocols.sort(key=lambda p: p.date, reverse=True)
+
+    return ProtocolListResponse(protocols=protocols, total=len(protocols))
+
+
+@router.get("/protocol/{task_id}", response_model=ProtocolMetadata, tags=["Protocols"])
+async def get_protocol(task_id: str):
+    """
+    Get detailed protocol metadata by ID
+    """
+    task_dir = config.STORAGE_PATH / task_id
+
+    if not task_dir.exists():
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Protocol {task_id} not found"
+        )
+
+    metadata = load_protocol_metadata(task_id)
+    if metadata is None:
+        metadata = generate_metadata_from_files(task_id, task_dir)
+        save_protocol_metadata(task_id, metadata)
+
+    # Update summary from file if exists and not in metadata
+    summary_path = task_dir / "summary.txt"
+    if summary_path.exists() and not metadata.get("summary"):
+        try:
+            metadata["summary"] = summary_path.read_text(encoding='utf-8')
+        except Exception:
+            pass
+
+    # Update flags from actual files
+    metadata["has_video"] = (task_dir / "video.webm").exists() or (task_dir / "final.mp4").exists()
+    metadata["has_audio"] = (task_dir / "audio.mp3").exists()
+    metadata["has_transcription"] = (task_dir / "transcription.txt").exists()
+
+    # Update status if done
+    if (task_dir / "done").exists():
+        metadata["status"] = "completed"
+
+    return ProtocolMetadata(**metadata)
+
+
+@router.get("/transcription/{task_id}", response_model=TranscriptionResponse, tags=["Download"])
+async def get_transcription(task_id: str):
+    """
+    Get transcription text for a recording
+    """
+    transcription_path = config.STORAGE_PATH / task_id / "transcription.txt"
+
+    if not transcription_path.exists():
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Transcription not found"
+        )
+
+    return TranscriptionResponse(
+        task_id=task_id,
+        text=transcription_path.read_text(encoding='utf-8')
+    )
+
+
+@router.delete("/protocol/{task_id}", tags=["Protocols"])
+async def delete_protocol(task_id: str):
+    """
+    Delete a protocol and all its files permanently
+
+    Args:
+        task_id: Task identifier
+
+    Returns:
+        Success message
+
+    Raises:
+        HTTPException: If protocol not found or deletion fails
+    """
+    task_dir = config.STORAGE_PATH / task_id
+
+    if not task_dir.exists():
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Protocol {task_id} not found"
+        )
+
+    # Check if recording is still active
+    if docker_client:
+        try:
+            containers = docker_client.containers.list(
+                filters={"name": f"bot-recorder-{task_id}"}
+            )
+            if containers:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="Cannot delete: recording is still in progress. Stop it first."
+                )
+        except DockerException as e:
+            logger.warning(f"Could not check container status: {e}")
+
+    try:
+        shutil.rmtree(task_dir)
+        logger.info(f"Deleted protocol {task_id} and all files")
+
+        # Remove from in-memory tasks if exists
+        if task_id in tasks:
+            del tasks[task_id]
+
+        return {"message": f"Protocol {task_id} deleted successfully"}
+    except PermissionError:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Permission denied. Files may be owned by Docker/root."
+        )
+    except Exception as e:
+        logger.error(f"Failed to delete protocol {task_id}: {e}")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to delete protocol: {str(e)}"
+        )
 
 
 @router.post("/summary", response_model=SummaryResponse, tags=["AI"])

@@ -190,6 +190,12 @@ class BotRecorder:
                 self.bot_status = "connected"
                 sys.stdout.flush()
 
+                # Create signal file for entrypoint.sh to start FFmpeg
+                signal_file = f"/output/{self.task_id}/joined"
+                with open(signal_file, 'w') as f:
+                    f.write(str(time.time()))
+                logger.info(f"Created join signal: {signal_file}")
+
                 # Wait for meeting page to fully load before starting monitoring
                 time.sleep(10)
 

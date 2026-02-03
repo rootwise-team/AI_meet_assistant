@@ -23,6 +23,10 @@ RESOLUTION = os.getenv("RESOLUTION", "1280x720")
 STORAGE_PATH = Path(os.getenv("STORAGE_PATH", "./storage"))
 STORAGE_PATH.mkdir(exist_ok=True, parents=True)
 
+# Host storage path for Docker bind mounts (when running API in container)
+# This should be the path on the HOST machine, not inside the API container
+HOST_STORAGE_PATH = os.getenv("HOST_STORAGE_PATH", str(STORAGE_PATH.absolute()))
+
 DEEPGRAM_KEY = os.getenv("DEEPGRAM_KEY", "1123")
 
 # Together AI Configuration

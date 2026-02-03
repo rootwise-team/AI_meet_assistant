@@ -1,6 +1,7 @@
 """Main FastAPI application"""
 from fastapi import FastAPI, Request, HTTPException, status
 from fastapi.responses import JSONResponse
+from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.base import BaseHTTPMiddleware
 from typing import Dict
 from datetime import datetime
@@ -27,17 +28,31 @@ app = FastAPI(
 # In-memory storage for active tasks
 active_tasks: Dict[str, dict] = {}
 
+# Add CORS middleware
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["http://localhost:3000", "http://127.0.0.1:3000", "http://localhost:5173", "http://127.0.0.1:5173"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
 
 class APIKeyMiddleware(BaseHTTPMiddleware):
     """Middleware to validate API key for all endpoints except /health"""
 
     async def dispatch(self, request: Request, call_next):
-        # Skip authentication for /health endpoint
-        if request.url.path == "/health":
+        # Skip authentication for public endpoints
+        public_paths = ["/health", "/docs", "/redoc", "/openapi.json"]
+        if request.url.path in public_paths:
             return await call_next(request)
 
-        # Check API key
-        api_key = request.headers.get("X-API-Key")
+        # Skip authentication if API_KEY is not configured (local development)
+        if not config.API_KEY or config.API_KEY == "your-secret-key":
+            return await call_next(request)
+
+        # Check API key (header or query param for downloads)
+        api_key = request.headers.get("X-API-Key") or request.query_params.get("api_key")
         if not api_key or api_key != config.API_KEY:
             return JSONResponse(
                 status_code=status.HTTP_401_UNAUTHORIZED,
