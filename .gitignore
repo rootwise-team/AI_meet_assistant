@@ -48,5 +48,11 @@ Thumbs.db
 *.log
 logs/
 
+# Claude Code
+.claude/
+
+# Output
+output/
+
 # Docker
 .dockerignore
