@@ -70,9 +70,9 @@ pactl set-default-sink virtual_speaker
 echo "Audio devices:"
 pactl list short sinks | tee "${OUTPUT_DIR}/audio_devices.log"
 
-# 3. Run the Selenium recorder first (so browser starts rendering)
-echo "Starting Selenium recorder..."
-python -u /app/recorder.py \
+# 3. Run the Puppeteer recorder (so browser starts rendering on Xvfb)
+echo "Starting Puppeteer recorder..."
+node /app/recorder.js \
     --url "${URL}" \
     --bot-name "${BOT_NAME}" \
     --task-id "${TASK_ID}" \
@@ -89,7 +89,7 @@ sleep 10
 echo "Starting FFmpeg video capture..."
 # Wait for window to appear
 for i in {1..30}; do
-    if xwininfo -root -tree | grep -q "Chrome"; then
+    if xwininfo -root -tree | grep -qi "chrom"; then
         echo "Browser window detected, starting video capture..."
         break
     fi
@@ -99,10 +99,9 @@ for i in {1..30}; do
     fi
 done
 
-ffmpeg -f x11grab -video_size 1280x720 -framerate 25 -i :99.0 \
+ffmpeg -thread_queue_size 512 -f x11grab -video_size 1280x720 -framerate 25 -i :99.0 \
     -codec:v libx264 -preset ultrafast -crf 23 -y \
     -pix_fmt yuv420p \
-    -thread_queue_size 512 \
     "${OUTPUT_DIR}/video.mkv" \
     >> "${OUTPUT_DIR}/ffmpeg_video.log" 2>&1 &
 FFMPEG_VIDEO_PID=$!
@@ -163,7 +162,7 @@ if [ ${RECORDER_EXIT} -eq 0 ] && [ -f "${OUTPUT_DIR}/video.mkv" ] && [ -s "${OUT
                 echo "DEEPGRAM_KEY: ${DEEPGRAM_KEY:0:10}... (length: ${#DEEPGRAM_KEY})"
                 echo "Audio file size: $(stat -f%z "${OUTPUT_DIR}/audio.mp3" 2>/dev/null || stat -c%s "${OUTPUT_DIR}/audio.mp3" 2>/dev/null)"
 
-                python -u /app/transcription.py \
+                python3 -u /app/transcription.py \
                     --api-key "${DEEPGRAM_KEY}" \
                     --audio "${OUTPUT_DIR}/audio.mp3" \
                     --output "${OUTPUT_DIR}" \
@@ -179,7 +178,7 @@ if [ ${RECORDER_EXIT} -eq 0 ] && [ -f "${OUTPUT_DIR}/video.mkv" ] && [ -s "${OUT
                     # 11.1 Generate summary if TOGETHER_API_KEY is set
                     if [ -n "${TOGETHER_API_KEY}" ]; then
                         echo "=== Starting summary generation ==="
-                        python -u /app/together_ai.py \
+                        python3 -u /app/together_ai.py \
                             --api-key "${TOGETHER_API_KEY}" \
                             --transcription "${OUTPUT_DIR}/transcription.txt" \
                             --output "${OUTPUT_DIR}" \
