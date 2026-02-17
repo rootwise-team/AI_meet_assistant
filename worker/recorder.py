@@ -25,6 +25,7 @@ logging.basicConfig(
 # Force stdout to be unbuffered
 sys.stdout.reconfigure(line_buffering=True)
 logger = logging.getLogger(__name__)
+CODE_VERSION = "2026-02-16-v3"  # Change this to verify correct image is running
 
 class MeetingPlatform:
     GOOGLE_MEET = "google_meet"
@@ -57,6 +58,8 @@ class BotRecorder:
         chrome_options.add_argument("--window-position=0,0")
         chrome_options.add_argument("--no-sandbox")
         chrome_options.add_argument("--disable-dev-shm-usage")
+        chrome_options.add_argument("--disable-gpu")
+        chrome_options.add_argument("--disable-software-rasterizer")
         chrome_options.add_argument("--window-size=1280,720")
         chrome_options.add_argument("--enable-audio-service-sandbox=false")
         chrome_options.add_argument("--autoplay-policy=no-user-gesture-required")
@@ -66,7 +69,8 @@ class BotRecorder:
         service = Service('/usr/local/bin/chromedriver')
         self.driver = webdriver.Chrome(service=service, options=chrome_options)
         self.driver.execute_cdp_cmd('Page.addScriptToEvaluateOnNewDocument', {'source': 'Object.defineProperty(navigator, "webdriver", {get: () => undefined});'})
-        logger.info("Browser launched")
+        logger.info(f"Browser launched (code version: {CODE_VERSION})")
+        sys.stdout.flush()
     
     def bot_monitoring(self, check_interval: int = 3):
         self.monitoring_active.set()
@@ -239,21 +243,29 @@ class BotRecorder:
     
     def join_telemost(self) -> bool:
         start_time = time.time()
-        logger.info(f"Starting Telemost join process at {start_time}")
+        logger.info(f"=== Starting Telemost join process for task {self.task_id} ===")
         
         try:
             # Load page
-            logger.info("Loading Telemost page...")
+            logger.info(f"Loading Telemost page: {self.url}")
             self.driver.get(self.url)
             load_time = time.time()
             logger.info(f"Page loaded in {load_time - start_time:.2f}s")
+            logger.info(f"Current URL after load: {self.driver.current_url}")
+            
+            # Скриншот после загрузки
+            self.driver.save_screenshot(f'/output/telemost_1_loaded_{self.task_id}.png')
             
             # Step 1: Continue button
             logger.info("Checking for continue button...")
             try:
-                btn = WebDriverWait(self.driver, 3).until(EC.element_to_be_clickable((By.XPATH, '//button[contains(@class, "continueInBrowserButton")]')))
+                btn = WebDriverWait(self.driver, 3).until(
+                    EC.element_to_be_clickable((By.XPATH, '//button[contains(@class, "continueInBrowserButton")]'))
+                )
                 btn.click()
                 logger.info(f"Continue button pressed at {time.time() - load_time:.2f}s")
+                time.sleep(1)
+                self.driver.save_screenshot(f'/output/telemost_2_after_continue_{self.task_id}.png')
             except TimeoutException:
                 logger.info("No continue button found (may not be needed)")
             except Exception as e:
@@ -261,13 +273,16 @@ class BotRecorder:
 
             # Step 2: Enter name
             logger.info("Entering bot name...")
-            try:                
-                inp = WebDriverWait(self.driver, 5).until(EC.element_to_be_clickable((By.XPATH, '//input[@type="text"]')))
+            try:
+                inp = WebDriverWait(self.driver, 5).until(
+                    EC.element_to_be_clickable((By.XPATH, '//input[@type="text"]'))
+                )
                 inp.click()
                 inp.send_keys(Keys.CONTROL, 'a')
                 inp.send_keys(Keys.DELETE)
                 inp.send_keys(self.bot_name)
-                logger.info("Successfully inserted the name")
+                logger.info(f"Successfully inserted name: {self.bot_name}")
+                self.driver.save_screenshot(f'/output/telemost_3_after_name_{self.task_id}.png')
             except TimeoutException:
                 logger.info("Name input not found (may already be filled)")
             except Exception as e:
@@ -275,91 +290,142 @@ class BotRecorder:
 
             # Step 3: Mute microphone
             logger.info("Checking microphone...")
+            sys.stdout.flush()
             try:
-                btn = WebDriverWait(self.driver, 3).until(EC.element_to_be_clickable((By.XPATH, '//button[contains(@class, "Button2") and @title="Выключить микрофон"]')))
+                btn = WebDriverWait(self.driver, 3).until(
+                    EC.element_to_be_clickable((By.XPATH, '//button[@data-testid="turn-off-mic-button"]'))
+                )
                 btn.click()
                 logger.info(f"Microphone muted at {time.time() - load_time:.2f}s")
             except TimeoutException:
                 logger.info("Microphone button not found (may already be muted)")
             except Exception as e:
                 logger.warning(f"Error muting microphone: {e}")
+            sys.stdout.flush()
 
             # Step 4: Mute camera
             logger.info("Checking camera...")
+            sys.stdout.flush()
             try:
-                btn = WebDriverWait(self.driver, 3).until(EC.element_to_be_clickable((By.XPATH, '//button[contains(@class, "Button2") and @title="Выключить камеру"]')))
-                btn.click()
-                logger.info(f"Camera muted at {time.time() - load_time:.2f}s")
-            except TimeoutException:
-                logger.info("Camera button not found (may already be muted)")
+                camera_selectors = [
+                    (By.XPATH, '//button[@data-testid="turn-off-cam-button"]'),
+                    (By.XPATH, '//button[contains(@class, "Button2") and @title="Выключить камеру"]'),
+                    (By.XPATH, '//button[@aria-label="Выключить камеру"]')
+                ]
+                cam_clicked = False
+                for by, selector in camera_selectors:
+                    try:
+                        btn = WebDriverWait(self.driver, 2).until(EC.element_to_be_clickable((by, selector)))
+                        btn.click()
+                        logger.info(f"Camera muted using selector: {selector}")
+                        cam_clicked = True
+                        break
+                    except:
+                        continue
+                if not cam_clicked:
+                    logger.info("Camera button not found (may already be muted)")
             except Exception as e:
                 logger.warning(f"Error muting camera: {e}")
+            sys.stdout.flush()
 
             # Step 5: Join meeting
             logger.info("Pressing join button...")
-            try:
-                btn = WebDriverWait(self.driver, 3).until(EC.element_to_be_clickable((By.XPATH, '//button[@data-test-id="enter-conference-button"]')))
-                btn.click()
-                logger.info(f"Join button pressed at {time.time() - load_time:.2f}s")
-                time.sleep(2)  # Minimal wait for meeting to load
-            except TimeoutException:
-                logger.error("Join button not found - cannot join meeting")
+            sys.stdout.flush()
+            # Use "." instead of "text()" — text may be inside nested <span> elements
+            join_selectors = [
+                (By.XPATH, '//button[contains(., "Подключиться")]'),
+                (By.XPATH, '//button[@data-testid="enter-conference-button"]'),
+                (By.XPATH, '//button[contains(., "Войти")]'),
+                (By.XPATH, '//button[contains(., "Join")]'),
+                (By.XPATH, '//button[contains(@class, "joinMeetingButton")]'),
+            ]
+            join_success = False
+            for by, selector in join_selectors:
+                try:
+                    btn = WebDriverWait(self.driver, 5).until(EC.element_to_be_clickable((by, selector)))
+                    btn.click()
+                    logger.info(f"Join button pressed using selector: {selector}")
+                    join_success = True
+                    break
+                except:
+                    logger.info(f"Join selector not found: {selector}")
+                    sys.stdout.flush()
+                    continue
+            if not join_success:
+                logger.error("Join button not found with any selector")
+                sys.stdout.flush()
+                self.driver.save_screenshot(f'/output/telemost_error_join_{self.task_id}.png')
                 return False
-            except Exception as e:
-                logger.error(f"Error pressing join button: {e}")
+            logger.info("Join button clicked successfully")
+            sys.stdout.flush()
+            self.driver.save_screenshot(f'/output/telemost_4_after_join_click_{self.task_id}.png')
+            time.sleep(5)  # Ждем загрузки конференции
+
+            # После входа проверяем URL
+            current_url = self.driver.current_url
+            logger.info(f"URL after join: {current_url}")
+            self.driver.save_screenshot(f'/output/telemost_5_after_join_{self.task_id}.png')
+            
+            # Проверяем, не редиректнуло ли на главную (значит встреча не создалась)
+            if "telemost.yandex.ru" in current_url and not "/j/" in current_url:
+                logger.error("Redirected to main page - meeting may not have started")
                 return False
 
             total_time = time.time() - start_time
-            logger.info(f"Telemost join completed in {total_time:.2f}s")
+            logger.info(f"✅ Telemost join completed successfully in {total_time:.2f}s")
             return True
-            
+
         except Exception as e:
-            logger.error(f"Failed to join Telemost: {e}")
+            logger.error(f"❌ Failed to join Telemost: {e}", exc_info=True)
+            try:
+                self.driver.save_screenshot(f'/output/telemost_error_fatal_{self.task_id}.png')
+            except:
+                pass
             return False
-    
-    def join_google_meet(self) -> bool:
-        start_time = time.time()
-        logger.info(f"Starting Google Meet join process at {start_time}")
         
-        try:
-            # Load page
-            logger.info("Loading Google Meet page...")
-            self.driver.get(self.url)
-            load_time = time.time()
-            logger.info(f"Page loaded in {load_time - start_time:.2f}s")
+        def join_google_meet(self) -> bool:
+            start_time = time.time()
+            logger.info(f"Starting Google Meet join process at {start_time}")
             
-            # Enter name
-            logger.info("Entering bot name...")
             try:
-                inp = WebDriverWait(self.driver, 3).until(EC.presence_of_element_located((By.XPATH, '//input[@type="text"]')))
-                inp.send_keys(self.bot_name)
-                logger.info(f"Name entered at {time.time() - load_time:.2f}s")
-            except TimeoutException:
-                logger.info("Name input not found (may already be filled)")
-            except Exception as e:
-                logger.warning(f"Error entering name: {e}")
+                # Load page
+                logger.info("Loading Google Meet page...")
+                self.driver.get(self.url)
+                load_time = time.time()
+                logger.info(f"Page loaded in {load_time - start_time:.2f}s")
+                
+                # Enter name
+                logger.info("Entering bot name...")
+                try:
+                    inp = WebDriverWait(self.driver, 3).until(EC.presence_of_element_located((By.XPATH, '//input[@type="text"]')))
+                    inp.send_keys(self.bot_name)
+                    logger.info(f"Name entered at {time.time() - load_time:.2f}s")
+                except TimeoutException:
+                    logger.info("Name input not found (may already be filled)")
+                except Exception as e:
+                    logger.warning(f"Error entering name: {e}")
 
-            # Join meeting
-            logger.info("Pressing join button...")
-            try:
-                btn = WebDriverWait(self.driver, 3).until(EC.element_to_be_clickable((By.XPATH, '//button[contains(., "Join")]')))
-                btn.click()
-                logger.info(f"Join button pressed at {time.time() - load_time:.2f}s")
-                time.sleep(2)  # Minimal wait for meeting to load
-            except TimeoutException:
-                logger.error("Join button not found - cannot join meeting")
-                return False
-            except Exception as e:
-                logger.error(f"Error pressing join button: {e}")
-                return False
+                # Join meeting
+                logger.info("Pressing join button...")
+                try:
+                    btn = WebDriverWait(self.driver, 3).until(EC.element_to_be_clickable((By.XPATH, '//button[contains(., "Join")]')))
+                    btn.click()
+                    logger.info(f"Join button pressed at {time.time() - load_time:.2f}s")
+                    time.sleep(2)  # Minimal wait for meeting to load
+                except TimeoutException:
+                    logger.error("Join button not found - cannot join meeting")
+                    return False
+                except Exception as e:
+                    logger.error(f"Error pressing join button: {e}")
+                    return False
 
-            total_time = time.time() - start_time
-            logger.info(f"Google Meet join completed in {total_time:.2f}s")
-            return True
-            
-        except Exception as e:
-            logger.error(f"Failed to join Google Meet: {e}")
-            return False
+                total_time = time.time() - start_time
+                logger.info(f"Google Meet join completed in {total_time:.2f}s")
+                return True
+                
+            except Exception as e:
+                logger.error(f"Failed to join Google Meet: {e}")
+                return False
 
 def main():
     parser = argparse.ArgumentParser()

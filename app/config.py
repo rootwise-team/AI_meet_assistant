@@ -30,5 +30,5 @@ TOGETHER_API_KEY = os.getenv("TOGETHER_API_KEY", "")
 
 # Docker Configuration
 DOCKER_IMAGE_NAME = "bot-recorder-worker"
-DOCKER_MEMORY_LIMIT = "1g"
-DOCKER_CPU_LIMIT = 1.0
+DOCKER_MEMORY_LIMIT = "4g"
+DOCKER_CPU_LIMIT = 2.0

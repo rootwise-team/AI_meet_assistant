@@ -146,8 +146,16 @@ async def start_recording(request: RecordRequest):
             }
 
             # Add Deepgram API key if configured
+            logger.info(f"DEEPGRAM_KEY from config: '{config.DEEPGRAM_KEY[:10]}...' (length: {len(config.DEEPGRAM_KEY)})")
             if config.DEEPGRAM_KEY and config.DEEPGRAM_KEY != "1123":
                 environment["DEEPGRAM_KEY"] = config.DEEPGRAM_KEY
+                logger.info("DEEPGRAM_KEY added to worker environment")
+            else:
+                logger.warning("DEEPGRAM_KEY NOT added to worker (default or empty)")
+
+            # Add Together API key if configured
+            if config.TOGETHER_API_KEY:
+                environment["TOGETHER_API_KEY"] = config.TOGETHER_API_KEY
 
             container = docker_client.containers.run(
                 config.DOCKER_IMAGE_NAME,
@@ -160,6 +168,7 @@ async def start_recording(request: RecordRequest):
                 },
                 mem_limit=config.DOCKER_MEMORY_LIMIT,
                 cpu_quota=int(config.DOCKER_CPU_LIMIT * 100000),
+                shm_size="2g",
             )
 
             tasks[task_id]["container_id"] = container.id

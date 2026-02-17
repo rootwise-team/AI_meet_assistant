@@ -1,42 +1,64 @@
-# Bot Recorder Worker Dockerfile
-FROM python:3.11-slim
+# Bot Recorder Worker Dockerfile — Puppeteer version
+FROM node:20-slim
 
-# Install system dependencies
+# Install system dependencies (Chromium libs, Xvfb, FFmpeg, PulseAudio, Python for transcription)
 RUN apt-get update && apt-get install -y \
+    # Python for transcription/summary scripts
+    python3 python3-pip \
+    # Virtual display & recording
     xvfb \
     ffmpeg \
-    curl \
-    unzip \
     pulseaudio \
+    x11-utils \
+    # Chromium dependencies
+    ca-certificates \
+    fonts-liberation \
+    libasound2 \
+    libatk-bridge2.0-0 \
+    libatk1.0-0 \
+    libcairo2 \
+    libcups2 \
+    libdbus-1-3 \
+    libexpat1 \
+    libfontconfig1 \
+    libgbm1 \
+    libglib2.0-0 \
+    libgtk-3-0 \
+    libnspr4 \
+    libnss3 \
+    libpango-1.0-0 \
+    libpangocairo-1.0-0 \
+    libx11-6 \
+    libx11-xcb1 \
+    libxcb1 \
+    libxcomposite1 \
+    libxcursor1 \
+    libxdamage1 \
+    libxext6 \
+    libxfixes3 \
+    libxi6 \
+    libxrandr2 \
+    libxrender1 \
+    libxshmfence1 \
+    libxss1 \
+    libxtst6 \
     wget \
-    gnupg \
-    unzip \
+    xdg-utils \
     && rm -rf /var/lib/apt/lists/*
-
-# Install Google Chrome
-RUN wget -q -O - https://dl-ssl.google.com/linux/linux_signing_key.pub | gpg --dearmor -o /usr/share/keyrings/google-chrome.gpg \
-    && echo "deb [arch=amd64 signed-by=/usr/share/keyrings/google-chrome.gpg] http://dl.google.com/linux/chrome/deb/ stable main" >> /etc/apt/sources.list.d/google-chrome.list \
-    && apt-get update \
-    && apt-get install -y google-chrome-stable \
-    && rm -rf /var/lib/apt/lists/*
-
-# Install ChromeDriver matching Chrome version
-RUN CHROME_VERSION=$(google-chrome --version | awk '{print $3}' | cut -d '.' -f 1) \
-    && wget -q -O /tmp/chromedriver-linux64.zip https://storage.googleapis.com/chrome-for-testing-public/${CHROME_VERSION}.0.7559.96/linux64/chromedriver-linux64.zip \
-    && unzip /tmp/chromedriver-linux64.zip -d /tmp/ \
-    && mv /tmp/chromedriver-linux64/chromedriver /usr/local/bin/chromedriver \
-    && chmod +x /usr/local/bin/chromedriver \
-    && rm -rf /tmp/chromedriver-linux64.zip /tmp/chromedriver-linux64
 
 # Set working directory
 WORKDIR /app
 
-# Copy requirements and install Python dependencies
+# Install Node.js dependencies (Puppeteer downloads bundled Chromium)
+COPY package.json .
+RUN npm install
+
+# Install Python dependencies (for transcription & summary only)
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+RUN pip install --no-cache-dir --break-system-packages -r requirements.txt
 
 # Copy application files
-COPY recorder.py .
+COPY recorder.js .
 COPY transcription.py .
 COPY together_ai.py .
 COPY entrypoint.sh .
@@ -46,8 +68,8 @@ RUN sed -i 's/\r$//' entrypoint.sh && chmod +x entrypoint.sh
 
 # Set environment variables
 ENV DISPLAY=:99
-ENV PYTHONUNBUFFERED=1
-# DEEPGRAM_KEY is passed at runtime via docker run -e
+ENV PUPPETEER_SKIP_DOWNLOAD=false
+ENV NODE_ENV=production
 
 # Set entrypoint
 ENTRYPOINT ["/app/entrypoint.sh"]
