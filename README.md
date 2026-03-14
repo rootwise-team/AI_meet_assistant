@@ -1,4 +1,4 @@
-# bot-recorder-api
+# AI meet assistant
 
 HTTP API для автоматической записи видеовстреч с транскрибацией и AI-анализом.
 
