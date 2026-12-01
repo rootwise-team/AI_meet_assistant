@@ -1,7 +1,10 @@
 {
   "permissions": {
     "allow": [
-      "Bash(python:*)"
+      "Bash(python:*)",
+      "Bash(docker build:*)",
+      "Bash(docker run:*)",
+      "Bash(open:*)"
     ]
   }
 }
